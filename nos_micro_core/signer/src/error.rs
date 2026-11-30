@@ -38,6 +38,7 @@ impl Error {
             Self::Unauthorized => "unauthorized",
             Self::UnsupportedMethod => "unsupported method",
             Self::PayloadTooLarge => "payload too large",
+            Self::Nip04Unsupported => "nip04 not supported",
             _ => "internal error",
         }
     }

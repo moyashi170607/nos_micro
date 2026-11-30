@@ -122,6 +122,10 @@ impl Signer {
         }
 
         let bytes = STANDARD.decode(payload).map_err(|_| Error::InvalidParams)?;
+        if bytes.first() != Some(&2) {
+            return Err(Error::InvalidParams);
+        }
+
         let plain = v2::decrypt_to_bytes(conv_key, &bytes)?;
         String::from_utf8(plain).map_err(|_| Error::InvalidParams)
     }
