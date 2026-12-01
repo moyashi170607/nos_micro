@@ -1,3 +1,4 @@
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -11,6 +12,17 @@ use crate::RngGenerator;
 use crate::error::Error;
 use crate::nip46::{Permission, RawRequest, Request, Response};
 use crate::signer::Signer;
+
+use core::fmt::Write;
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
+/// RFC 3986 の unreserved（英数字と - _ . ~）以外をエンコードする
+const QUERY: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
 
 /// 接続済みのクライアント
 #[derive(Clone)]
@@ -28,6 +40,48 @@ pub struct Bunker {
 }
 
 impl Bunker {
+    pub fn new(signer: Signer, relay: Vec<String>) -> Self {
+        Self {
+            signer,
+            secret: None,
+            session: Vec::new(),
+            relay,
+        }
+    }
+
+    /// secretを新たに発行する
+    pub fn issue_secret<R: RngGenerator>(&mut self, rng: &mut R) -> &str {
+        let mut bytes = [0u8; 16];
+        rng.fill(&mut bytes);
+
+        let mut s = String::with_capacity(32);
+        for b in bytes {
+            let _ = write!(s, "{b:02x}");
+        }
+
+        self.secret.insert(s)
+    }
+
+    /// bunker URIを発行
+    pub fn bunker_uri(&self) -> String {
+        let mut uri = format!("bunker://{}", self.signer.transport_pubkey().to_hex());
+
+        let mut sep = '?';
+
+        for r in &self.relay {
+            let _ = write!(uri, "{sep}relay={}", utf8_percent_encode(r, QUERY));
+            sep = '&';
+        }
+
+        if let Some(secret) = &self.secret {
+            uri.push(sep);
+            uri.push_str("secret=");
+            uri.push_str(secret);
+        }
+
+        uri
+    }
+
     pub fn handle<R: RngGenerator>(
         &mut self,
         event: &Event,
@@ -113,7 +167,13 @@ impl Bunker {
                 self.signer.nip44_encrypt(&peer, &text, rng.byte32())
             }
             Request::Nip44Decrypt { peer, payload } => self.signer.nip44_decrypt(&peer, &payload),
-            Request::SwitchRelays => Ok(serde_json::to_string(&self.relay)?),
+            Request::SwitchRelays => {
+                if self.relay.is_empty() {
+                    Ok("null".into())
+                } else {
+                    Ok(serde_json::to_string(&self.relay)?)
+                }
+            }
             Request::Logout => {
                 self.session.retain(|s| s.client != client);
                 Ok("ack".into())
