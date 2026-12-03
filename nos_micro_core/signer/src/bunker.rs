@@ -1,15 +1,16 @@
-use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use nostr::event::{Event, EventId, Kind};
+use nostr::event::{Event, Kind};
 use nostr::key::PublicKey;
 use nostr::nips::nip44::v2::ConversationKey;
 use nostr::types::Timestamp;
 
 use crate::RngGenerator;
+use crate::bunker::seen::Seen;
+use crate::bunker::session::{Session, SessionVec};
 use crate::error::Error;
 use crate::nip46::{Permission, RawRequest, Request, Response};
 use crate::signer::Signer;
@@ -19,6 +20,7 @@ use core::fmt::Write;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 mod seen;
+pub mod session;
 
 /// RFC 3986 の unreserved（英数字と - _ . ~）以外をエンコードする
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC
@@ -27,26 +29,12 @@ const QUERY: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'~');
 
-/// 接続済みのクライアント
-#[derive(Clone)]
-pub struct Session {
-    pub client: PublicKey,
-    pub permissions: Vec<Permission>,
-    conv_key: ConversationKey, // connect 時に1回だけ導出する
-}
-
-#[derive(Clone)]
-pub struct SessionRecord {
-    pub client: PublicKey,
-    pub permissions: Vec<Permission>,
-}
-
 pub struct Bunker {
     signer: Signer,
     secret: Option<String>,
-    session: Vec<Session>,
+    session_vec: SessionVec,
     relay: Vec<String>,
-    seen: seen::Seen,
+    seen: Seen,
 }
 
 impl Bunker {
@@ -54,9 +42,9 @@ impl Bunker {
         Self {
             signer,
             secret: None,
-            session: Vec::new(),
+            session_vec: SessionVec::default(),
             relay,
-            seen: seen::Seen::new(),
+            seen: Seen::new(),
         }
     }
 
@@ -113,11 +101,7 @@ impl Bunker {
         }
 
         let client = event.pubkey;
-        let session_key = self
-            .session
-            .iter()
-            .find(|s| s.client == client)
-            .map(|s| s.conv_key);
+        let session_key = self.session_vec.get(&client).map(|s| s.conv_key);
 
         // secret 未発行なら connect も通らないので、検証・ECDH の前に捨てる
         if session_key.is_none() && self.secret.is_none() {
@@ -167,11 +151,7 @@ impl Bunker {
         rng: &mut R,
     ) -> Result<String, Error> {
         if !matches!(req, Request::Connect { .. }) {
-            let session = self
-                .session
-                .iter()
-                .find(|s| s.client == client)
-                .ok_or(Error::Unauthorized)?;
+            let session = self.session_vec.get(&client).ok_or(Error::Unauthorized)?;
 
             if !req.is_permitted(&session.permissions) {
                 return Err(Error::Unauthorized);
@@ -202,7 +182,7 @@ impl Bunker {
                 }
             }
             Request::Logout => {
-                self.session.retain(|s| s.client != client);
+                self.session_vec.remove(&client);
                 Ok("ack".into())
             }
         }
@@ -220,7 +200,7 @@ impl Bunker {
             return Err(Error::InvalidParams);
         }
 
-        if self.session.iter().any(|s| s.client == client) {
+        if self.session_vec.contains(&client) {
             return Ok("ack".into());
         }
 
@@ -241,7 +221,7 @@ impl Bunker {
             ]
         });
 
-        self.session.push(Session {
+        self.session_vec.insert(Session {
             client,
             permissions,
             conv_key,
