@@ -8,6 +8,8 @@ pub enum Error {
     PayloadTooLarge,
     /// 自分宛ではないイベント
     NotForUs,
+    /// 既に対応したイベント
+    Duplicate,
     /// 不正なパラメータ―
     InvalidParams,
     /// 未認可の要求

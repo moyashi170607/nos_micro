@@ -1,9 +1,10 @@
+use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use nostr::event::{Event, Kind};
+use nostr::event::{Event, EventId, Kind};
 use nostr::key::PublicKey;
 use nostr::nips::nip44::v2::ConversationKey;
 use nostr::types::Timestamp;
@@ -24,6 +25,8 @@ const QUERY: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'~');
 
+const MAX_SEEN: usize = 32;
+
 /// 接続済みのクライアント
 #[derive(Clone)]
 pub struct Session {
@@ -32,11 +35,18 @@ pub struct Session {
     conv_key: ConversationKey, // connect 時に1回だけ導出する
 }
 
+#[derive(Clone)]
+pub struct SessionRecord {
+    pub client: PublicKey,
+    pub permissions: Vec<Permission>,
+}
+
 pub struct Bunker {
     signer: Signer,
     secret: Option<String>,
     session: Vec<Session>,
     relay: Vec<String>,
+    seen: VecDeque<EventId>,
 }
 
 impl Bunker {
@@ -46,6 +56,7 @@ impl Bunker {
             secret: None,
             session: Vec::new(),
             relay,
+            seen: VecDeque::with_capacity(MAX_SEEN),
         }
     }
 
@@ -97,13 +108,32 @@ impl Bunker {
             return Err(Error::NotForUs);
         }
 
-        self.signer.verify(event)?;
+        if self.seen.contains(&event.id) {
+            return Err(Error::Duplicate);
+        }
 
         let client = event.pubkey;
+        let session_key = self
+            .session
+            .iter()
+            .find(|s| s.client == client)
+            .map(|s| s.conv_key);
+
+        // secret 未発行なら connect も通らないので、検証・ECDH の前に捨てる
+        if session_key.is_none() && self.secret.is_none() {
+            return Err(Error::NotForUs);
+        }
+
+        self.signer.verify(event)?;
+
+        if self.seen.len() >= MAX_SEEN {
+            self.seen.pop_front();
+        }
+        self.seen.push_back(event.id);
 
         // セッションがあれば保存済みの鍵を使う
-        let conv_key = match self.session.iter().find(|s| s.client == client) {
-            Some(s) => s.conv_key,
+        let conv_key = match session_key {
+            Some(k) => k,
             None => self.signer.conversation_key(&client)?,
         };
 
