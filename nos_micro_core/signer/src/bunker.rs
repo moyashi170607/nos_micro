@@ -18,14 +18,14 @@ use core::fmt::Write;
 
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
+mod seen;
+
 /// RFC 3986 の unreserved（英数字と - _ . ~）以外をエンコードする
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'-')
     .remove(b'_')
     .remove(b'.')
     .remove(b'~');
-
-const MAX_SEEN: usize = 32;
 
 /// 接続済みのクライアント
 #[derive(Clone)]
@@ -46,7 +46,7 @@ pub struct Bunker {
     secret: Option<String>,
     session: Vec<Session>,
     relay: Vec<String>,
-    seen: VecDeque<EventId>,
+    seen: seen::Seen,
 }
 
 impl Bunker {
@@ -56,7 +56,7 @@ impl Bunker {
             secret: None,
             session: Vec::new(),
             relay,
-            seen: VecDeque::with_capacity(MAX_SEEN),
+            seen: seen::Seen::new(),
         }
     }
 
@@ -126,10 +126,7 @@ impl Bunker {
 
         self.signer.verify(event)?;
 
-        if self.seen.len() >= MAX_SEEN {
-            self.seen.pop_front();
-        }
-        self.seen.push_back(event.id);
+        self.seen.insert(event.id);
 
         // セッションがあれば保存済みの鍵を使う
         let conv_key = match session_key {
