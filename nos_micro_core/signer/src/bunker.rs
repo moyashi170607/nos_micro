@@ -8,16 +8,19 @@ use nostr::nips::nip44::v2::ConversationKey;
 use nostr::types::Timestamp;
 
 use crate::RngGenerator;
+use crate::bunker::message::{RawRequest, Request, Response};
 use crate::bunker::pairing::Pairing;
 use crate::bunker::seen::Seen;
 use crate::bunker::session::{Session, SessionVec};
 use crate::error::Error;
-use crate::nip46::{Permission, RawRequest, Request, Response};
 use crate::signer::Signer;
 
+mod message;
 mod pairing;
 mod seen;
 pub mod session;
+
+pub use message::Permission;
 
 pub struct Bunker {
     signer: Signer,

@@ -1,6 +1,6 @@
 use nostr::{key::PublicKey, nips::nip44::v2::ConversationKey};
 
-use crate::nip46::Permission;
+use crate::bunker::message::Permission;
 
 use alloc::vec::Vec;
 
