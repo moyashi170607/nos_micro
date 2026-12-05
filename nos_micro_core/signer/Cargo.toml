@@ -21,3 +21,9 @@ serde_json = { version = "1.0.154", default-features = false, features = [
 ] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 percent-encoding = { version = "2.3", default-features = false }
+
+[dev-dependencies]
+# nostr を std なしで使うと、時刻の取得元（universal-time の time provider）をバイナリ側で定義する必要がある。
+# テストはホストの std 環境で動くので、std::time を使わせてリンクエラーを避ける。
+# resolver 3 では dev-dependency の feature はテストのビルドにしか効かないので、ファームウェアには影響しない。
+universal-time = { version = "0.3", features = ["std"] }
