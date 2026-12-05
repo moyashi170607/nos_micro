@@ -594,6 +594,37 @@ fn sessions_are_isolated() {
     assert_eq!(d.call(&mut b, "ping", &[], ts(3))["result"], "pong");
 }
 
+/// revoke_all で全クライアントのセッションが消え、開いていたペアリングも閉じること
+/// その後の要求は返信なしで捨てられる
+#[test]
+fn revoke_all_removes_every_session_and_closes_pairing() {
+    let mut d = Device::new(&[]);
+    let mut a = d.connected(10, "", ts(0));
+    let mut b = d.connected(11, "", ts(0));
+    d.issue(ts(1));
+
+    d.bunker.revoke_all();
+
+    assert!(!d.bunker.session_vec.contains(&a.pubkey()));
+    assert!(!d.bunker.session_vec.contains(&b.pubkey()));
+    assert!(d.bunker.bunker_uri(ts(2)).is_none());
+    for c in [&mut a, &mut b] {
+        let (req, _) = c.request("ping", &[], ts(2));
+        assert!(matches!(d.handle(&req, ts(2)), Err(Error::NotForUs)));
+    }
+}
+
+/// revoke_all の後でも、新しい secret で接続し直せること
+#[test]
+fn can_pair_again_after_revoke_all() {
+    let mut d = Device::new(&[]);
+    d.connected(10, "", ts(0));
+    d.bunker.revoke_all();
+
+    let mut c = d.connected(10, "", ts(1));
+    assert_eq!(d.call(&mut c, "ping", &[], ts(2))["result"], "pong");
+}
+
 // ---- 各メソッドの結果 ----
 
 /// sign_event はユーザーの鍵で署名し、テンプレートの kind・content・tags・created_at を保つこと

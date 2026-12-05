@@ -56,6 +56,13 @@ impl Bunker {
         self.pairing.cancel();
     }
 
+    /// 接続済みのクライアントをすべて切断し、ペアリングも閉じる
+    /// デバイス本体の操作によって呼び出されることを想定
+    pub fn revoke_all(&mut self) {
+        self.session_vec.clear();
+        self.pairing.cancel();
+    }
+
     /// ペアリング中なら配布する bunker URI を返す
     /// ペアリング中でなければ None
     pub fn bunker_uri(&self, now: Timestamp) -> Option<String> {
