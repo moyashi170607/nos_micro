@@ -1,0 +1,8 @@
+[package]
+name = "storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+signer = { path = "../signer" }
+embedded-storage = "0.3.2"
