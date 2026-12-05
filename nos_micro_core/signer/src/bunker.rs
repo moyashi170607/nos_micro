@@ -1,0 +1,224 @@
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use nostr::event::{Event, Kind};
+use nostr::key::PublicKey;
+use nostr::nips::nip44::v2::ConversationKey;
+use nostr::types::Timestamp;
+
+use crate::RngGenerator;
+use crate::bunker::message::{RawRequest, Request, Response};
+use crate::bunker::pairing::Pairing;
+use crate::bunker::seen::Seen;
+use crate::bunker::session::{Session, SessionVec};
+use crate::error::Error;
+use crate::signer::Signer;
+
+mod message;
+mod pairing;
+mod seen;
+pub mod session;
+#[cfg(test)]
+mod tests;
+
+pub use message::Permission;
+
+/// 受信イベントの created_at と now のずれの許容幅（秒）
+const MAX_CLOCK_SKEW_SECS: u64 = 60;
+
+pub struct Bunker {
+    signer: Signer,
+    pairing: Pairing,
+    session_vec: SessionVec,
+    relay: Vec<String>,
+    seen: Seen,
+}
+
+impl Bunker {
+    pub fn new(signer: Signer, relay: Vec<String>) -> Self {
+        Self {
+            signer,
+            pairing: Pairing::default(),
+            session_vec: SessionVec::default(),
+            relay,
+            seen: Seen::new(),
+        }
+    }
+
+    /// secretを新たに発行する
+    pub fn issue_secret<R: RngGenerator>(&mut self, rng: &mut R, now: Timestamp) -> &str {
+        self.pairing.issue(rng, now)
+    }
+
+    /// secretを無効化する
+    pub fn cancel_secret(&mut self) {
+        self.pairing.cancel();
+    }
+
+    /// 接続済みのクライアントをすべて切断し、ペアリングも閉じる
+    /// デバイス本体の操作によって呼び出されることを想定
+    pub fn revoke_all(&mut self) {
+        self.session_vec.clear();
+        self.pairing.cancel();
+    }
+
+    /// ペアリング中なら配布する bunker URI を返す
+    /// ペアリング中でなければ None
+    pub fn bunker_uri(&self, now: Timestamp) -> Option<String> {
+        self.pairing
+            .bunker_uri(&self.signer.transport_pubkey(), &self.relay, now)
+    }
+
+    pub fn handle<R: RngGenerator>(
+        &mut self,
+        event: &Event,
+        now: Timestamp,
+        rng: &mut R,
+    ) -> Result<Event, Error> {
+        let transport_pubkey = self.signer.transport_pubkey();
+        let user_pubkey = self.signer.user_pubkey();
+
+        if event.kind != Kind::NostrConnect
+            || !event.tags.public_keys().any(|p| p == transport_pubkey)
+        {
+            return Err(Error::NotForUs);
+        }
+
+        if event.created_at.as_secs().abs_diff(now.as_secs()) > MAX_CLOCK_SKEW_SECS {
+            return Err(Error::InvalidCreatedAt);
+        }
+
+        if self.seen.contains(&event.id) {
+            return Err(Error::Duplicate);
+        }
+
+        let client = event.pubkey;
+        let session_key = self.session_vec.get(&client).map(|s| s.conv_key);
+
+        // ペアリング中でなければ（secret 未発行・期限切れ）connect も通らないので、検証・ECDH の前に捨てる
+        if session_key.is_none() && !self.pairing.is_open(now) {
+            return Err(Error::NotForUs);
+        }
+
+        self.signer.verify(event)?;
+
+        self.seen.insert(event.id);
+
+        // セッションがあれば保存済みの鍵を使う
+        let conv_key = match session_key {
+            Some(k) => k,
+            None => self.signer.conversation_key(&client)?,
+        };
+
+        let plain = self.signer.transport_decrypt(&conv_key, &event.content)?;
+        let raw: RawRequest = serde_json::from_str(&plain)?;
+
+        let outcome = Request::parse(&raw, user_pubkey, now)
+            .and_then(|req| self.dispatch(client, conv_key, req, now, rng));
+
+        let (result, error) = match &outcome {
+            Ok(s) => (s.as_str(), None),
+            Err(e) => ("", Some(e.message())),
+        };
+
+        let json = serde_json::to_string(&Response {
+            id: &raw.id,
+            result,
+            error,
+        })?;
+
+        let content = self
+            .signer
+            .transport_encrypt(&conv_key, &json, rng.byte32())?;
+
+        self.signer
+            .sign_response(&client, content, now, &rng.byte32())
+    }
+
+    /// 権限を確認し、要求された処理を実行する
+    fn dispatch<R: RngGenerator>(
+        &mut self,
+        client: PublicKey,
+        conv_key: ConversationKey,
+        req: Request,
+        now: Timestamp,
+        rng: &mut R,
+    ) -> Result<String, Error> {
+        if !matches!(req, Request::Connect { .. }) {
+            let session = self.session_vec.get(&client).ok_or(Error::Unauthorized)?;
+
+            if !req.is_permitted(&session.permissions) {
+                return Err(Error::Unauthorized);
+            }
+        }
+
+        match req {
+            Request::Connect {
+                signer_pubkey,
+                secret,
+                permissions,
+            } => self.connect(client, conv_key, signer_pubkey, secret, permissions, now),
+            Request::SignEvent(unsigned) => {
+                let event = self.signer.sign(unsigned, &rng.byte32())?;
+                Ok(event.try_as_json()?)
+            }
+            Request::Ping => Ok("pong".into()),
+            Request::GetPublicKey => Ok(self.signer.user_pubkey().to_hex()),
+            Request::Nip44Encrypt { peer, text } => {
+                self.signer.nip44_encrypt(&peer, &text, rng.byte32())
+            }
+            Request::Nip44Decrypt { peer, payload } => self.signer.nip44_decrypt(&peer, &payload),
+            Request::SwitchRelays => {
+                if self.relay.is_empty() {
+                    Ok("null".into())
+                } else {
+                    Ok(serde_json::to_string(&self.relay)?)
+                }
+            }
+            Request::Logout => {
+                self.session_vec.remove(&client);
+                Ok("ack".into())
+            }
+        }
+    }
+
+    fn connect(
+        &mut self,
+        client: PublicKey,
+        conv_key: ConversationKey,
+        signer_pubkey: PublicKey,
+        secret: Option<String>,
+        permissions: Option<Vec<Permission>>,
+        now: Timestamp,
+    ) -> Result<String, Error> {
+        if signer_pubkey != self.signer.transport_pubkey() {
+            return Err(Error::InvalidParams);
+        }
+
+        if self.session_vec.contains(&client) {
+            return Ok("ack".into());
+        }
+
+        if !self.pairing.consume(secret.as_deref(), now) {
+            return Err(Error::Unauthorized);
+        }
+
+        // 権限の指定がなければ、secret を知っていることをユーザーの承認とみなして全部許可する
+        let permissions = permissions.unwrap_or_else(|| {
+            vec![
+                Permission::SignEvent(None),
+                Permission::Nip44Encrypt,
+                Permission::Nip44Decrypt,
+            ]
+        });
+
+        self.session_vec.insert(Session {
+            client,
+            permissions,
+            conv_key,
+        });
+
+        Ok("ack".into())
+    }
+}
