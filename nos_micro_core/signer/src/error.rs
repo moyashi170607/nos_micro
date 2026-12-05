@@ -18,6 +18,8 @@ pub enum Error {
     UnsupportedMethod,
     /// NIP-04には対応していないことを明示
     Nip04Unsupported,
+    /// created_atが許容範囲外
+    InvalidCreatedAt,
 }
 
 impl From<nostr::error::Error> for Error {

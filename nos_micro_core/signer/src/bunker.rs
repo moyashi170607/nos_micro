@@ -19,8 +19,13 @@ mod message;
 mod pairing;
 mod seen;
 pub mod session;
+#[cfg(test)]
+mod tests;
 
 pub use message::Permission;
+
+/// 受信イベントの created_at と now のずれの許容幅（秒）
+const MAX_CLOCK_SKEW_SECS: u64 = 60;
 
 pub struct Bunker {
     signer: Signer,
@@ -71,6 +76,10 @@ impl Bunker {
             || !event.tags.public_keys().any(|p| p == transport_pubkey)
         {
             return Err(Error::NotForUs);
+        }
+
+        if event.created_at.as_secs().abs_diff(now.as_secs()) > MAX_CLOCK_SKEW_SECS {
+            return Err(Error::InvalidCreatedAt);
         }
 
         if self.seen.contains(&event.id) {
