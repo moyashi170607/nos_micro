@@ -18,7 +18,7 @@ use crate::signer::Signer;
 mod message;
 mod pairing;
 mod seen;
-pub mod session;
+mod session;
 #[cfg(test)]
 mod tests;
 
@@ -68,6 +68,29 @@ impl Bunker {
     pub fn bunker_uri(&self, now: Timestamp) -> Option<String> {
         self.pairing
             .bunker_uri(&self.signer.transport_pubkey(), &self.relay, now)
+    }
+
+    /// 接続済みのクライアントと、その権限を返す
+    pub fn sessions(&self) -> impl Iterator<Item = (PublicKey, &[Permission])> + '_ {
+        self.session_vec
+            .iter()
+            .map(|s| (s.client, s.permissions.as_slice()))
+    }
+
+    /// 保存しておいたセッションを1件戻す。conv_key はここで導出し直す
+    /// すでにあるクライアントと、不正な公開鍵は無視する
+    pub fn restore_session(&mut self, client: PublicKey, permissions: Vec<Permission>) {
+        if self.session_vec.contains(&client) {
+            return;
+        }
+        let Ok(conv_key) = self.signer.conversation_key(&client) else {
+            return;
+        };
+        self.session_vec.insert(Session {
+            client,
+            permissions,
+            conv_key,
+        });
     }
 
     pub fn handle<R: RngGenerator>(

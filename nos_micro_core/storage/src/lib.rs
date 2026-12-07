@@ -4,9 +4,16 @@ extern crate alloc;
 use alloc::vec::Vec;
 
 mod codec;
+mod data;
+mod region;
 pub mod store;
 
 pub use zeroize::Zeroizing;
+
+pub use data::network::{NetworkConfig, WifiConfig};
+pub use data::seckey::SecretKeys;
+pub use data::session::SessionRecord;
+pub use store::{Layout, Store};
 
 #[derive(Debug)]
 pub enum Error<E> {
