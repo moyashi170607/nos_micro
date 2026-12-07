@@ -158,3 +158,46 @@ impl<'a> Reader<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    /// 長さ・個数は u16 の上限ちょうどまで書けて、超えたら None
+    /// （as u16 のように黙って切り捨てないこと）
+    #[test]
+    fn count_limit() {
+        let max = u16::MAX as usize;
+
+        let mut w = Writer::new();
+        assert!(w.bytes(&vec![0; max]).is_some());
+        assert_eq!(w.finish().len(), 2 + max);
+        assert!(Writer::new().bytes(&vec![0; max + 1]).is_none());
+
+        let ok = |_: &mut Writer, _: &()| Some(());
+        assert!(Writer::new().list(&vec![(); max], ok).is_some());
+        assert!(Writer::new().list(&vec![(); max + 1], ok).is_none());
+    }
+
+    /// Option のタグが 0 / 1 以外なら None
+    #[test]
+    fn option_rejects_unknown_tag() {
+        for tag in [2, 0xFF] {
+            assert!(Reader::new(&[tag, 0]).option(|r| r.u8()).is_none());
+        }
+    }
+
+    /// UTF-8 として不正なら None
+    #[test]
+    fn string_rejects_invalid_utf8() {
+        // 長さ 2 + 不正なバイト列
+        assert!(Reader::new(&[2, 0, 0xFF, 0xFE]).string().is_none());
+    }
+
+    /// 個数だけ大きく中身がなければ、panic せずに None
+    #[test]
+    fn list_rejects_missing_items() {
+        assert!(Reader::new(&[0xFF, 0xFF]).list(|r| r.u8()).is_none());
+    }
+}

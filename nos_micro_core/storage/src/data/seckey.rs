@@ -52,3 +52,44 @@ fn put_key(w: &mut Writer, sk: &SecretKey) {
 fn read_key(r: &mut Reader<'_>) -> Option<SecretKey> {
     SecretKey::from_slice(r.array_ref::<{ SecretKey::LEN }>()?).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn sk(n: u8) -> SecretKey {
+        SecretKey::from_slice(&[n; 32]).unwrap()
+    }
+
+    #[test]
+    fn roundtrip() {
+        for user in [None, Some(sk(2))] {
+            let want = SecretKeys {
+                transport: sk(1),
+                user,
+            };
+            let got = decode(&encode(&want).unwrap()).unwrap();
+            assert_eq!(got.transport, want.transport);
+            assert_eq!(got.user, want.user);
+        }
+    }
+
+    /// 鍵として不正な値なら、panic せずに None
+    #[test]
+    fn decode_rejects_invalid_key() {
+        // 0 と、曲線の位数以上の値
+        for bad in [[0x00; 32], [0xFF; 32]] {
+            // transport が不正（user なし）
+            let mut transport = bad.to_vec();
+            transport.push(0);
+            assert!(decode(&transport).is_none());
+
+            // user が不正
+            let mut user = vec![1; 32];
+            user.push(1);
+            user.extend_from_slice(&bad);
+            assert!(decode(&user).is_none());
+        }
+    }
+}

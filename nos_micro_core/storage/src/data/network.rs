@@ -66,3 +66,43 @@ fn read_wifi(r: &mut Reader<'_>) -> Option<WifiConfig> {
     let password = Zeroizing::new(r.string()?);
     Some(WifiConfig { ssid, password })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    fn wifi(ssid: &str, password: &str) -> Option<WifiConfig> {
+        Some(WifiConfig {
+            ssid: ssid.into(),
+            password: Zeroizing::new(password.into()),
+        })
+    }
+
+    #[test]
+    fn roundtrip() {
+        let cases = [
+            // Wi-Fi なし・リレーなし
+            NetworkConfig::default(),
+            NetworkConfig {
+                wifi: wifi("home", "secret"),
+                bunker_relays: vec!["wss://a.example".into(), "wss://b.example".into()],
+            },
+            // パスワードが空 = オープンなネットワーク
+            NetworkConfig {
+                wifi: wifi("cafe", ""),
+                bunker_relays: vec![],
+            },
+            // 長さは文字数ではなくバイト数で入ること
+            NetworkConfig {
+                wifi: wifi("自宅のWi-Fi", "パスワード"),
+                bunker_relays: vec!["wss://リレー.example".into()],
+            },
+        ];
+
+        for want in cases {
+            let got = decode(&encode(&want).unwrap());
+            assert_eq!(got, Some(want));
+        }
+    }
+}
