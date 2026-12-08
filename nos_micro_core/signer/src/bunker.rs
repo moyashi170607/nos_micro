@@ -33,6 +33,8 @@ pub struct Bunker {
     session_vec: SessionVec,
     relay: Vec<String>,
     seen: Seen,
+    /// セッションが増減したかを表すフラグ
+    session_changed: bool,
 }
 
 impl Bunker {
@@ -43,7 +45,16 @@ impl Bunker {
             session_vec: SessionVec::default(),
             relay,
             seen: Seen::new(),
+            session_changed: false,
         }
+    }
+
+    /// 現在のsession_changedを返し、session_changedをfalseに戻す
+    pub fn take_session_changed(&mut self) -> bool {
+        let result = self.session_changed;
+        self.session_changed = false;
+
+        result
     }
 
     /// secretを新たに発行する
@@ -61,6 +72,8 @@ impl Bunker {
     pub fn revoke_all(&mut self) {
         self.session_vec.clear();
         self.pairing.cancel();
+
+        self.session_changed = true;
     }
 
     /// ペアリング中なら配布する bunker URI を返す
@@ -201,6 +214,7 @@ impl Bunker {
             }
             Request::Logout => {
                 self.session_vec.remove(&client);
+                self.session_changed = true;
                 Ok("ack".into())
             }
         }
@@ -241,6 +255,8 @@ impl Bunker {
             permissions,
             conv_key,
         });
+
+        self.session_changed = true;
 
         Ok("ack".into())
     }

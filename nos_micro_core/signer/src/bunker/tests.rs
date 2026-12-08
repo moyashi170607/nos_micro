@@ -625,6 +625,73 @@ fn can_pair_again_after_revoke_all() {
     assert_eq!(d.call(&mut c, "ping", &[], ts(2))["result"], "pong");
 }
 
+/// 保存したセッションを新しい Bunker に戻せば、ペアリングし直さずに使えること
+/// 権限もそのまま戻ること
+#[test]
+fn restored_session_works_without_pairing() {
+    let mut d = Device::new(&[]);
+    let mut c = d.connected(10, "nip44_encrypt", ts(0));
+
+    // 再起動を模して、sessions() の中身だけを新しい Bunker に移す
+    let saved: Vec<_> = d
+        .bunker
+        .sessions()
+        .map(|(pk, p)| (pk, p.to_vec()))
+        .collect();
+    let mut d = Device::new(&[]);
+    for (client, perms) in saved {
+        d.bunker.restore_session(client, perms);
+    }
+
+    // ペアリングは閉じたままだが、セッションがあるので通る
+    let peer = peer_pubkey().to_hex();
+    assert!(d.allowed(&mut c, "nip44_encrypt", &[&peer, "hi"], ts(1)));
+    assert!(!d.allowed(&mut c, "sign_event", &[NOTE], ts(2)));
+}
+
+/// 接続済みのクライアントは上書きしない（restore で権限を広げられない）
+/// 不正な公開鍵は無視する
+#[test]
+fn restore_session_ignores_existing_and_invalid() {
+    let mut d = Device::new(&[]);
+    let mut c = d.connected(10, "nip44_encrypt", ts(0));
+
+    d.bunker
+        .restore_session(c.pubkey(), vec![Permission::SignEvent(None)]);
+    assert!(!d.allowed(&mut c, "sign_event", &[NOTE], ts(1)));
+
+    // x 座標が体の位数以上なので、点にならない
+    d.bunker
+        .restore_session(PublicKey::from_byte_array([0xFF; 32]), vec![]);
+    assert_eq!(d.bunker.sessions().count(), 1);
+}
+
+/// connect・logout・revoke_all でフラグが立ち、take すると戻ること
+/// 再 connect・ほかの要求・restore では立たないこと
+#[test]
+fn session_changed_flag() {
+    let mut d = Device::new(&[]);
+    assert!(!d.bunker.take_session_changed());
+
+    let mut c = d.connected(10, "", ts(0));
+    assert!(d.bunker.take_session_changed());
+    assert!(!d.bunker.take_session_changed());
+
+    let t = d.transport().to_hex();
+    d.call(&mut c, "connect", &[&t, "", ""], ts(1));
+    d.call(&mut c, "ping", &[], ts(2));
+    assert!(!d.bunker.take_session_changed());
+
+    d.call(&mut c, "logout", &[], ts(3));
+    assert!(d.bunker.take_session_changed());
+
+    d.bunker.restore_session(c.pubkey(), vec![]);
+    assert!(!d.bunker.take_session_changed());
+
+    d.bunker.revoke_all();
+    assert!(d.bunker.take_session_changed());
+}
+
 // ---- 各メソッドの結果 ----
 
 /// sign_event はユーザーの鍵で署名し、テンプレートの kind・content・tags・created_at を保つこと
