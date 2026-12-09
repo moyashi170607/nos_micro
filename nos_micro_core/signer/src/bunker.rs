@@ -15,14 +15,16 @@ use crate::bunker::session::{Session, SessionVec};
 use crate::error::Error;
 use crate::signer::Signer;
 
+pub use message::Permission;
+pub use session::SessionLimit;
+
 mod message;
 mod pairing;
 mod seen;
 mod session;
+
 #[cfg(test)]
 mod tests;
-
-pub use message::Permission;
 
 /// 受信イベントの created_at と now のずれの許容幅（秒）
 const MAX_CLOCK_SKEW_SECS: u64 = 60;
@@ -35,10 +37,11 @@ pub struct Bunker {
     seen: Seen,
     /// セッションが増減したかを表すフラグ
     session_changed: bool,
+    limit: SessionLimit,
 }
 
 impl Bunker {
-    pub fn new(signer: Signer, relay: Vec<String>) -> Self {
+    pub fn new(signer: Signer, relay: Vec<String>, limit: SessionLimit) -> Self {
         Self {
             signer,
             pairing: Pairing::default(),
@@ -46,6 +49,7 @@ impl Bunker {
             relay,
             seen: Seen::new(),
             session_changed: false,
+            limit,
         }
     }
 
@@ -91,9 +95,12 @@ impl Bunker {
     }
 
     /// 保存しておいたセッションを1件戻す。conv_key はここで導出し直す
-    /// すでにあるクライアントと、不正な公開鍵は無視する
+    /// すでにあるクライアントと、不正な公開鍵、上限を超える分は無視する
     pub fn restore_session(&mut self, client: PublicKey, permissions: Vec<Permission>) {
-        if self.session_vec.contains(&client) {
+        if self.session_vec.is_full(&self.limit)
+            || self.session_vec.contains(&client)
+            || permissions.len() > self.limit.max_permissions
+        {
             return;
         }
         let Ok(conv_key) = self.signer.conversation_key(&client) else {
@@ -150,7 +157,7 @@ impl Bunker {
         let plain = self.signer.transport_decrypt(&conv_key, &event.content)?;
         let raw: RawRequest = serde_json::from_str(&plain)?;
 
-        let outcome = Request::parse(&raw, user_pubkey, now)
+        let outcome = Request::parse(&raw, user_pubkey, now, self.limit.max_permissions)
             .and_then(|req| self.dispatch(client, conv_key, req, now, rng));
 
         let (result, error) = match &outcome {
@@ -235,6 +242,10 @@ impl Bunker {
 
         if self.session_vec.contains(&client) {
             return Ok("ack".into());
+        }
+
+        if self.session_vec.is_full(&self.limit) {
+            return Err(Error::TooManySessions);
         }
 
         if !self.pairing.consume(secret.as_deref(), now) {

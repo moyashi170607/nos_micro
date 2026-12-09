@@ -83,10 +83,15 @@ struct Device {
 
 impl Device {
     fn new(relays: &[&str]) -> Self {
+        Self::with_limit(relays, SessionLimit::DEFAULT)
+    }
+
+    /// 上限を指定して作る（上限まわりのテストを小さい値で書くため）
+    fn with_limit(relays: &[&str], limit: SessionLimit) -> Self {
         let signer = Signer::new(sk(1), sk(3), &[7; 32]);
         let relays = relays.iter().map(|r| r.to_string()).collect();
         Self {
-            bunker: Bunker::new(signer, relays),
+            bunker: Bunker::new(signer, relays, limit),
             rng: CounterRng(0),
         }
     }
@@ -472,6 +477,32 @@ fn session_survives_pairing_changes() {
     assert_eq!(d.call(&mut c, "ping", &[], ts(2000))["result"], "pong");
 }
 
+/// セッションが上限に達していたら、正しい secret でも too many sessions で断ること
+/// 接続済みのクライアントの再 connect は、満杯でも ack
+/// secret は使い切らないので、枠を空ければ同じ secret で接続できる
+#[test]
+fn connect_rejects_when_sessions_full() {
+    let limit = SessionLimit {
+        max_sessions: 1,
+        max_permissions: 32,
+    };
+    let mut d = Device::with_limit(&[], limit);
+    let mut first = d.connected(10, "", ts(0));
+
+    let secret = d.issue(ts(0));
+    let t = d.transport().to_hex();
+    let mut c = Client::new(11, d.transport());
+    let r = d.call(&mut c, "connect", &[&t, &secret, ""], ts(0));
+    assert_eq!(error_of(&r), Some("too many sessions"));
+
+    let r = d.call(&mut first, "connect", &[&t, "", ""], ts(0));
+    assert_eq!(r["result"], "ack");
+
+    d.call(&mut first, "logout", &[], ts(0));
+    let r = d.call(&mut c, "connect", &[&t, &secret, ""], ts(0));
+    assert_eq!(r["result"], "ack");
+}
+
 // ---- 権限とセッション ----
 
 /// 権限の引数がない・空文字なら、sign_event・nip44_encrypt・nip44_decrypt をすべて許可すること
@@ -544,6 +575,32 @@ fn unknown_permissions_grant_nothing() {
     assert!(!d.allowed(&mut c, "nip44_decrypt", &[&peer, &payload], ts(1)));
     assert_eq!(d.call(&mut c, "ping", &[], ts(1))["result"], "pong");
     assert!(d.allowed(&mut c, "get_public_key", &[], ts(1)));
+}
+
+/// 権限は重複を除いて max_permissions 個まで受け付け、超えたら invalid params で断ること
+/// パースの段階で断るので secret は残り、権限を減らせば同じ secret で接続できる
+#[test]
+fn permissions_limit_counts_unique() {
+    let limit = SessionLimit {
+        max_sessions: 16,
+        max_permissions: 3,
+    };
+    let mut d = Device::with_limit(&[], limit);
+
+    // 重複を除けば 3 個なので通り、保存されるのも 3 個
+    let a = d.connected(10, "sign_event:1,sign_event:1,nip44_encrypt,nip44_decrypt", ts(0));
+    let (_, perms) = d.bunker.sessions().find(|(pk, _)| *pk == a.pubkey()).unwrap();
+    assert_eq!(perms.len(), 3);
+
+    let secret = d.issue(ts(0));
+    let t = d.transport().to_hex();
+    let mut c = Client::new(11, d.transport());
+    let perms = "sign_event:1,sign_event:7,nip44_encrypt,nip44_decrypt";
+    let r = d.call(&mut c, "connect", &[&t, &secret, perms], ts(0));
+    assert_eq!(error_of(&r), Some("invalid params"));
+
+    let r = d.call(&mut c, "connect", &[&t, &secret, "nip44_encrypt"], ts(0));
+    assert_eq!(r["result"], "ack");
 }
 
 /// 未接続のクライアントは、ペアリング中でも connect 以外は unauthorized になること（ping も含む）
@@ -664,6 +721,42 @@ fn restore_session_ignores_existing_and_invalid() {
     d.bunker
         .restore_session(PublicKey::from_byte_array([0xFF; 32]), vec![]);
     assert_eq!(d.bunker.sessions().count(), 1);
+}
+
+/// restore_session も上限を超える分は戻さないこと（上限を下げたファームウェアに更新したとき）
+/// 権限はちょうど max_permissions 個なら戻す
+#[test]
+fn restore_session_respects_limit() {
+    let limit = SessionLimit {
+        max_sessions: 1,
+        max_permissions: 3,
+    };
+    let mut d = Device::with_limit(&[], limit);
+    let a = Client::new(10, d.transport()).pubkey();
+    let b = Client::new(11, d.transport()).pubkey();
+
+    // 権限が多すぎるセッションは戻さない
+    let too_many = vec![
+        Permission::SignEvent(None),
+        Permission::SignEvent(Some(1)),
+        Permission::Nip44Encrypt,
+        Permission::Nip44Decrypt,
+    ];
+    d.bunker.restore_session(a, too_many);
+    assert_eq!(d.bunker.sessions().count(), 0);
+
+    // ちょうど上限なら戻す
+    let just = vec![
+        Permission::SignEvent(None),
+        Permission::Nip44Encrypt,
+        Permission::Nip44Decrypt,
+    ];
+    d.bunker.restore_session(a, just);
+
+    // 満杯なら 2 件目は戻さない
+    d.bunker.restore_session(b, vec![Permission::SignEvent(None)]);
+    let clients: Vec<_> = d.bunker.sessions().map(|(pk, _)| pk).collect();
+    assert_eq!(clients, vec![a]);
 }
 
 /// connect・logout・revoke_all でフラグが立ち、take すると戻ること
