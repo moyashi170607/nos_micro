@@ -53,12 +53,23 @@ impl Bunker {
         }
     }
 
-    /// 現在のsession_changedを返し、session_changedをfalseに戻す
-    pub fn take_session_changed(&mut self) -> bool {
-        let result = self.session_changed;
+    /// セッションが増減していたら save を呼び、成功したときだけフラグを下ろす
+    /// 保存したら Ok(true)、変化がなければ Ok(false)
+    pub fn save_sessions_with<E>(
+        &mut self,
+        save: impl FnOnce(&Self) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        if !self.session_changed {
+            return Ok(false);
+        }
+        save(self)?;
         self.session_changed = false;
+        Ok(true)
+    }
 
-        result
+    /// 通信用の公開鍵getter
+    pub fn transport_pubkey(&self) -> PublicKey {
+        self.signer.transport_pubkey()
     }
 
     /// secretを新たに発行する

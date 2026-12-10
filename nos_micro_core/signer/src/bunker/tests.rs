@@ -112,6 +112,11 @@ impl Device {
         self.bunker.handle(event, now, &mut self.rng)
     }
 
+    /// 保存に成功したことにしてフラグを下ろす。フラグが立っていたら true
+    fn take_changed(&mut self) -> bool {
+        self.bunker.save_sessions_with(|_| Ok::<_, ()>(())).unwrap()
+    }
+
     /// リクエストを送り、復号した返信を返す
     /// 返信があることと、返信の id がリクエストと一致することも確かめる
     fn call(&mut self, c: &mut Client, method: &str, params: &[&str], now: Timestamp) -> Value {
@@ -588,8 +593,16 @@ fn permissions_limit_counts_unique() {
     let mut d = Device::with_limit(&[], limit);
 
     // 重複を除けば 3 個なので通り、保存されるのも 3 個
-    let a = d.connected(10, "sign_event:1,sign_event:1,nip44_encrypt,nip44_decrypt", ts(0));
-    let (_, perms) = d.bunker.sessions().find(|(pk, _)| *pk == a.pubkey()).unwrap();
+    let a = d.connected(
+        10,
+        "sign_event:1,sign_event:1,nip44_encrypt,nip44_decrypt",
+        ts(0),
+    );
+    let (_, perms) = d
+        .bunker
+        .sessions()
+        .find(|(pk, _)| *pk == a.pubkey())
+        .unwrap();
     assert_eq!(perms.len(), 3);
 
     let secret = d.issue(ts(0));
@@ -754,35 +767,62 @@ fn restore_session_respects_limit() {
     d.bunker.restore_session(a, just);
 
     // 満杯なら 2 件目は戻さない
-    d.bunker.restore_session(b, vec![Permission::SignEvent(None)]);
+    d.bunker
+        .restore_session(b, vec![Permission::SignEvent(None)]);
     let clients: Vec<_> = d.bunker.sessions().map(|(pk, _)| pk).collect();
     assert_eq!(clients, vec![a]);
 }
 
-/// connect・logout・revoke_all でフラグが立ち、take すると戻ること
+/// connect・logout・revoke_all でフラグが立ち、保存に成功すると戻ること
 /// 再 connect・ほかの要求・restore では立たないこと
 #[test]
 fn session_changed_flag() {
     let mut d = Device::new(&[]);
-    assert!(!d.bunker.take_session_changed());
+    assert!(!d.take_changed());
 
     let mut c = d.connected(10, "", ts(0));
-    assert!(d.bunker.take_session_changed());
-    assert!(!d.bunker.take_session_changed());
+    assert!(d.take_changed());
+    assert!(!d.take_changed());
 
     let t = d.transport().to_hex();
     d.call(&mut c, "connect", &[&t, "", ""], ts(1));
     d.call(&mut c, "ping", &[], ts(2));
-    assert!(!d.bunker.take_session_changed());
+    assert!(!d.take_changed());
 
     d.call(&mut c, "logout", &[], ts(3));
-    assert!(d.bunker.take_session_changed());
+    assert!(d.take_changed());
 
     d.bunker.restore_session(c.pubkey(), vec![]);
-    assert!(!d.bunker.take_session_changed());
+    assert!(!d.take_changed());
 
     d.bunker.revoke_all();
-    assert!(d.bunker.take_session_changed());
+    assert!(d.take_changed());
+}
+
+/// save が失敗したらフラグを下ろさず、次に呼んだときにもう一度 save を呼ぶこと
+/// save には今のセッションが渡ること。フラグが下りていたら save を呼ばないこと
+#[test]
+fn failed_save_keeps_flag() {
+    let mut d = Device::new(&[]);
+    d.connected(10, "", ts(0));
+
+    assert_eq!(d.bunker.save_sessions_with(|_| Err(())), Err(()));
+
+    let mut saved = None;
+    let r = d.bunker.save_sessions_with(|b| {
+        saved = Some(b.sessions().count());
+        Ok::<_, ()>(())
+    });
+    assert_eq!(r, Ok(true));
+    assert_eq!(saved, Some(1));
+
+    let mut called = false;
+    let r = d.bunker.save_sessions_with(|_| {
+        called = true;
+        Ok::<_, ()>(())
+    });
+    assert_eq!(r, Ok(false));
+    assert!(!called);
 }
 
 // ---- 各メソッドの結果 ----
