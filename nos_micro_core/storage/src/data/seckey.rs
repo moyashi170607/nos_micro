@@ -21,7 +21,7 @@ pub struct SecretKeys {
     /// 初回起動時にデバイスの TRNG から作る
     pub transport: SecretKey,
     /// ユーザーの鍵
-    /// デバイスでは作らず、外から取り込む。取り込む前は None
+    /// 初回起動時に、外から取り込む。取り込む前は None
     pub user: Option<SecretKey>,
 }
 
