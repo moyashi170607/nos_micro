@@ -15,7 +15,7 @@ use crate::codec::{Reader, Writer};
 
 pub(crate) const MAGIC: [u8; 4] = *b"NSK1";
 
-// Flash に保存する秘密鍵
+/// Flash に保存する秘密鍵
 pub struct SecretKeys {
     /// 通信用の鍵
     /// 初回起動時にデバイスの TRNG から作る
