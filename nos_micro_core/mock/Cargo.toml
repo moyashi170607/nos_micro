@@ -1,0 +1,8 @@
+[package]
+name = "mock"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+embedded-storage = "0.3.2"

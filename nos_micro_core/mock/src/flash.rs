@@ -16,16 +16,16 @@ const UNDEFINED: u8 = 0x00;
 
 /// W: WRITE_SIZE, R: READ_SIZE, E: ERASE_SIZE
 #[derive(Clone)]
-pub(crate) struct MockFlash<const W: usize, const R: usize, const E: usize> {
-    pub(crate) mem: Vec<u8>,
+pub struct MockFlash<const W: usize, const R: usize, const E: usize> {
+    pub mem: Vec<u8>,
     /// Some(n): あと n ステップで電源が切れる
     /// 1ステップは、1セクタの消去か1ワード（WRITE_SIZE）の書き込み
-    pub(crate) budget: Option<usize>,
+    pub budget: Option<usize>,
 }
 
 impl<const W: usize, const R: usize, const E: usize> MockFlash<W, R, E> {
     /// 全体が消去済み
-    pub(crate) fn new(size: usize) -> Self {
+    pub fn new(size: usize) -> Self {
         Self {
             mem: vec![0xFF; size],
             budget: None,
@@ -106,7 +106,7 @@ impl<const W: usize, const R: usize, const E: usize> NorFlash for MockFlash<W, R
 /// 毎回 base を複製して op を実行し、電源を戻してから check を呼ぶ
 /// op が最後まで成功したら終わる
 /// op は成功したら true を返すこと
-pub(crate) fn each_cut<const W: usize, const R: usize, const E: usize>(
+pub fn each_cut<const W: usize, const R: usize, const E: usize>(
     base: &MockFlash<W, R, E>,
     mut op: impl FnMut(&mut MockFlash<W, R, E>) -> bool,
     mut check: impl FnMut(&mut MockFlash<W, R, E>),

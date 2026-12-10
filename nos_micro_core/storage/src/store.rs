@@ -117,7 +117,7 @@ impl<F: NorFlash> Store<F> {
 mod tests {
     use super::*;
     use crate::data::network::WifiConfig;
-    use crate::mock_flash::{MockFlash, each_cut};
+    use mock::flash::{MockFlash, each_cut};
     use alloc::{format, vec};
     use nostr::key::SecretKey;
     use signer::bunker::Permission;

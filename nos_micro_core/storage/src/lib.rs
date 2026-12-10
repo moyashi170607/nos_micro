@@ -5,8 +5,6 @@ use alloc::vec::Vec;
 
 mod codec;
 mod data;
-#[cfg(test)]
-mod mock_flash;
 mod region;
 pub mod store;
 

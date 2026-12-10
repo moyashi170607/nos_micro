@@ -5,6 +5,7 @@ members = [
     "nos_micro_core/signer",
     "nos_micro_core/bridge_protocol",
     "nos_micro_core/storage",
+    "nos_micro_core/mock",
     "firmware/common",
 ]
 exclude = ["firmware/pico", "firmware/pico2w"]

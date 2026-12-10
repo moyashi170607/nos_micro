@@ -266,7 +266,7 @@ impl Region {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mock_flash::{MockFlash, each_cut};
+    use mock::flash::{MockFlash, each_cut};
 
     const SECTOR: usize = 256;
     type Flash = MockFlash<1, 1, SECTOR>;
