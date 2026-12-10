@@ -15,14 +15,16 @@ use crate::bunker::session::{Session, SessionVec};
 use crate::error::Error;
 use crate::signer::Signer;
 
+pub use message::Permission;
+pub use session::SessionLimit;
+
 mod message;
 mod pairing;
 mod seen;
-pub mod session;
+mod session;
+
 #[cfg(test)]
 mod tests;
-
-pub use message::Permission;
 
 /// 受信イベントの created_at と now のずれの許容幅（秒）
 const MAX_CLOCK_SKEW_SECS: u64 = 60;
@@ -33,17 +35,41 @@ pub struct Bunker {
     session_vec: SessionVec,
     relay: Vec<String>,
     seen: Seen,
+    /// セッションが増減したかを表すフラグ
+    session_changed: bool,
+    limit: SessionLimit,
 }
 
 impl Bunker {
-    pub fn new(signer: Signer, relay: Vec<String>) -> Self {
+    pub fn new(signer: Signer, relay: Vec<String>, limit: SessionLimit) -> Self {
         Self {
             signer,
             pairing: Pairing::default(),
             session_vec: SessionVec::default(),
             relay,
             seen: Seen::new(),
+            session_changed: false,
+            limit,
         }
+    }
+
+    /// セッションが増減していたら save を呼び、成功したときだけフラグを下ろす
+    /// 保存したら Ok(true)、変化がなければ Ok(false)
+    pub fn save_sessions_with<E>(
+        &mut self,
+        save: impl FnOnce(&Self) -> Result<(), E>,
+    ) -> Result<bool, E> {
+        if !self.session_changed {
+            return Ok(false);
+        }
+        save(self)?;
+        self.session_changed = false;
+        Ok(true)
+    }
+
+    /// 通信用の公開鍵getter
+    pub fn transport_pubkey(&self) -> PublicKey {
+        self.signer.transport_pubkey()
     }
 
     /// secretを新たに発行する
@@ -61,6 +87,8 @@ impl Bunker {
     pub fn revoke_all(&mut self) {
         self.session_vec.clear();
         self.pairing.cancel();
+
+        self.session_changed = true;
     }
 
     /// ペアリング中なら配布する bunker URI を返す
@@ -68,6 +96,32 @@ impl Bunker {
     pub fn bunker_uri(&self, now: Timestamp) -> Option<String> {
         self.pairing
             .bunker_uri(&self.signer.transport_pubkey(), &self.relay, now)
+    }
+
+    /// 接続済みのクライアントと、その権限を返す
+    pub fn sessions(&self) -> impl Iterator<Item = (PublicKey, &[Permission])> + '_ {
+        self.session_vec
+            .iter()
+            .map(|s| (s.client, s.permissions.as_slice()))
+    }
+
+    /// 保存しておいたセッションを1件戻す。conv_key はここで導出し直す
+    /// すでにあるクライアントと、不正な公開鍵、上限を超える分は無視する
+    pub fn restore_session(&mut self, client: PublicKey, permissions: Vec<Permission>) {
+        if self.session_vec.is_full(&self.limit)
+            || self.session_vec.contains(&client)
+            || permissions.len() > self.limit.max_permissions
+        {
+            return;
+        }
+        let Ok(conv_key) = self.signer.conversation_key(&client) else {
+            return;
+        };
+        self.session_vec.insert(Session {
+            client,
+            permissions,
+            conv_key,
+        });
     }
 
     pub fn handle<R: RngGenerator>(
@@ -114,7 +168,7 @@ impl Bunker {
         let plain = self.signer.transport_decrypt(&conv_key, &event.content)?;
         let raw: RawRequest = serde_json::from_str(&plain)?;
 
-        let outcome = Request::parse(&raw, user_pubkey, now)
+        let outcome = Request::parse(&raw, user_pubkey, now, self.limit.max_permissions)
             .and_then(|req| self.dispatch(client, conv_key, req, now, rng));
 
         let (result, error) = match &outcome {
@@ -178,6 +232,7 @@ impl Bunker {
             }
             Request::Logout => {
                 self.session_vec.remove(&client);
+                self.session_changed = true;
                 Ok("ack".into())
             }
         }
@@ -200,6 +255,10 @@ impl Bunker {
             return Ok("ack".into());
         }
 
+        if self.session_vec.is_full(&self.limit) {
+            return Err(Error::TooManySessions);
+        }
+
         if !self.pairing.consume(secret.as_deref(), now) {
             return Err(Error::Unauthorized);
         }
@@ -218,6 +277,8 @@ impl Bunker {
             permissions,
             conv_key,
         });
+
+        self.session_changed = true;
 
         Ok("ack".into())
     }

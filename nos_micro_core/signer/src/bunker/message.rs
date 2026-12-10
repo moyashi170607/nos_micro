@@ -98,20 +98,41 @@ fn pubkey_param(p: &[String], i: usize) -> Result<PublicKey, Error> {
 
 /// paramから要求された権限を取り出す
 /// 指定がない（引数がない・空文字）なら None
-fn permission_param(p: &[String], i: usize) -> Option<Vec<Permission>> {
-    let perms = p.get(i).filter(|s| !s.is_empty())?;
-    Some(perms.split(',').filter_map(Permission::parse).collect())
+fn permission_param(p: &[String], i: usize, max: usize) -> Result<Option<Vec<Permission>>, Error> {
+    let Some(perms) = p.get(i).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+
+    let mut v = Vec::new();
+
+    for perm in perms.split(',').filter_map(Permission::parse) {
+        if v.contains(&perm) {
+            continue;
+        }
+
+        if v.len() >= max {
+            return Err(Error::InvalidParams);
+        }
+
+        v.push(perm);
+    }
+    Ok(Some(v))
 }
 
 impl Request {
-    pub fn parse(raw: &RawRequest, user_pubkey: PublicKey, now: Timestamp) -> Result<Self, Error> {
+    pub fn parse(
+        raw: &RawRequest,
+        user_pubkey: PublicKey,
+        now: Timestamp,
+        max_permissions: usize,
+    ) -> Result<Self, Error> {
         let p = &raw.params[..];
 
         match raw.method.as_str() {
             "connect" => Ok(Self::Connect {
                 signer_pubkey: pubkey_param(p, 0)?,
                 secret: p.get(1).filter(|s| !s.is_empty()).cloned(),
-                permissions: permission_param(p, 2),
+                permissions: permission_param(p, 2, max_permissions)?,
                 // 第4引数のmetadataは表示先がないため読まない
             }),
             "sign_event" => {

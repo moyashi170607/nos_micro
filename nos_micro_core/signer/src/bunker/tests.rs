@@ -83,10 +83,15 @@ struct Device {
 
 impl Device {
     fn new(relays: &[&str]) -> Self {
+        Self::with_limit(relays, SessionLimit::DEFAULT)
+    }
+
+    /// 上限を指定して作る（上限まわりのテストを小さい値で書くため）
+    fn with_limit(relays: &[&str], limit: SessionLimit) -> Self {
         let signer = Signer::new(sk(1), sk(3), &[7; 32]);
         let relays = relays.iter().map(|r| r.to_string()).collect();
         Self {
-            bunker: Bunker::new(signer, relays),
+            bunker: Bunker::new(signer, relays, limit),
             rng: CounterRng(0),
         }
     }
@@ -105,6 +110,35 @@ impl Device {
 
     fn handle(&mut self, event: &Event, now: Timestamp) -> Result<Event, Error> {
         self.bunker.handle(event, now, &mut self.rng)
+    }
+
+    /// 保存に成功したことにしてフラグを下ろす。フラグが立っていたら true
+    fn take_changed(&mut self) -> bool {
+        self.bunker.save_sessions_with(|_| Ok::<_, ()>(())).unwrap()
+    }
+
+    /// 今のセッションを、比べられる形で写す
+    fn snapshot(&self) -> Vec<(PublicKey, Vec<Permission>)> {
+        self.bunker
+            .sessions()
+            .map(|(pk, p)| (pk, p.to_vec()))
+            .collect()
+    }
+
+    /// op の前後でセッションが変わったかと、フラグが一致すること
+    /// 変わったのに立っていない → 立て忘れ
+    /// 変わっていないのに立っている → 余計な書き込み
+    fn check_flag<T>(&mut self, op: impl FnOnce(&mut Self) -> T) -> T {
+        self.take_changed(); // 前の操作の分を下ろしておく
+        let before = self.snapshot();
+        let r = op(self);
+        let changed = self.snapshot() != before;
+        assert_eq!(
+            self.take_changed(),
+            changed,
+            "フラグとセッションの変化が合わない"
+        );
+        r
     }
 
     /// リクエストを送り、復号した返信を返す
@@ -472,6 +506,32 @@ fn session_survives_pairing_changes() {
     assert_eq!(d.call(&mut c, "ping", &[], ts(2000))["result"], "pong");
 }
 
+/// セッションが上限に達していたら、正しい secret でも too many sessions で断ること
+/// 接続済みのクライアントの再 connect は、満杯でも ack
+/// secret は使い切らないので、枠を空ければ同じ secret で接続できる
+#[test]
+fn connect_rejects_when_sessions_full() {
+    let limit = SessionLimit {
+        max_sessions: 1,
+        max_permissions: 32,
+    };
+    let mut d = Device::with_limit(&[], limit);
+    let mut first = d.connected(10, "", ts(0));
+
+    let secret = d.issue(ts(0));
+    let t = d.transport().to_hex();
+    let mut c = Client::new(11, d.transport());
+    let r = d.call(&mut c, "connect", &[&t, &secret, ""], ts(0));
+    assert_eq!(error_of(&r), Some("too many sessions"));
+
+    let r = d.call(&mut first, "connect", &[&t, "", ""], ts(0));
+    assert_eq!(r["result"], "ack");
+
+    d.call(&mut first, "logout", &[], ts(0));
+    let r = d.call(&mut c, "connect", &[&t, &secret, ""], ts(0));
+    assert_eq!(r["result"], "ack");
+}
+
 // ---- 権限とセッション ----
 
 /// 権限の引数がない・空文字なら、sign_event・nip44_encrypt・nip44_decrypt をすべて許可すること
@@ -544,6 +604,40 @@ fn unknown_permissions_grant_nothing() {
     assert!(!d.allowed(&mut c, "nip44_decrypt", &[&peer, &payload], ts(1)));
     assert_eq!(d.call(&mut c, "ping", &[], ts(1))["result"], "pong");
     assert!(d.allowed(&mut c, "get_public_key", &[], ts(1)));
+}
+
+/// 権限は重複を除いて max_permissions 個まで受け付け、超えたら invalid params で断ること
+/// パースの段階で断るので secret は残り、権限を減らせば同じ secret で接続できる
+#[test]
+fn permissions_limit_counts_unique() {
+    let limit = SessionLimit {
+        max_sessions: 16,
+        max_permissions: 3,
+    };
+    let mut d = Device::with_limit(&[], limit);
+
+    // 重複を除けば 3 個なので通り、保存されるのも 3 個
+    let a = d.connected(
+        10,
+        "sign_event:1,sign_event:1,nip44_encrypt,nip44_decrypt",
+        ts(0),
+    );
+    let (_, perms) = d
+        .bunker
+        .sessions()
+        .find(|(pk, _)| *pk == a.pubkey())
+        .unwrap();
+    assert_eq!(perms.len(), 3);
+
+    let secret = d.issue(ts(0));
+    let t = d.transport().to_hex();
+    let mut c = Client::new(11, d.transport());
+    let perms = "sign_event:1,sign_event:7,nip44_encrypt,nip44_decrypt";
+    let r = d.call(&mut c, "connect", &[&t, &secret, perms], ts(0));
+    assert_eq!(error_of(&r), Some("invalid params"));
+
+    let r = d.call(&mut c, "connect", &[&t, &secret, "nip44_encrypt"], ts(0));
+    assert_eq!(r["result"], "ack");
 }
 
 /// 未接続のクライアントは、ペアリング中でも connect 以外は unauthorized になること（ping も含む）
@@ -623,6 +717,142 @@ fn can_pair_again_after_revoke_all() {
 
     let mut c = d.connected(10, "", ts(1));
     assert_eq!(d.call(&mut c, "ping", &[], ts(2))["result"], "pong");
+}
+
+/// 保存したセッションを新しい Bunker に戻せば、ペアリングし直さずに使えること
+/// 権限もそのまま戻ること
+#[test]
+fn restored_session_works_without_pairing() {
+    let mut d = Device::new(&[]);
+    let mut c = d.connected(10, "nip44_encrypt", ts(0));
+
+    // 再起動を模して、sessions() の中身だけを新しい Bunker に移す
+    let saved: Vec<_> = d
+        .bunker
+        .sessions()
+        .map(|(pk, p)| (pk, p.to_vec()))
+        .collect();
+    let mut d = Device::new(&[]);
+    for (client, perms) in saved {
+        d.bunker.restore_session(client, perms);
+    }
+
+    // ペアリングは閉じたままだが、セッションがあるので通る
+    let peer = peer_pubkey().to_hex();
+    assert!(d.allowed(&mut c, "nip44_encrypt", &[&peer, "hi"], ts(1)));
+    assert!(!d.allowed(&mut c, "sign_event", &[NOTE], ts(2)));
+}
+
+/// 接続済みのクライアントは上書きしない（restore で権限を広げられない）
+/// 不正な公開鍵は無視する
+#[test]
+fn restore_session_ignores_existing_and_invalid() {
+    let mut d = Device::new(&[]);
+    let mut c = d.connected(10, "nip44_encrypt", ts(0));
+
+    d.bunker
+        .restore_session(c.pubkey(), vec![Permission::SignEvent(None)]);
+    assert!(!d.allowed(&mut c, "sign_event", &[NOTE], ts(1)));
+
+    // x 座標が体の位数以上なので、点にならない
+    d.bunker
+        .restore_session(PublicKey::from_byte_array([0xFF; 32]), vec![]);
+    assert_eq!(d.bunker.sessions().count(), 1);
+}
+
+/// restore_session も上限を超える分は戻さないこと（上限を下げたファームウェアに更新したとき）
+/// 権限はちょうど max_permissions 個なら戻す
+#[test]
+fn restore_session_respects_limit() {
+    let limit = SessionLimit {
+        max_sessions: 1,
+        max_permissions: 3,
+    };
+    let mut d = Device::with_limit(&[], limit);
+    let a = Client::new(10, d.transport()).pubkey();
+    let b = Client::new(11, d.transport()).pubkey();
+
+    // 権限が多すぎるセッションは戻さない
+    let too_many = vec![
+        Permission::SignEvent(None),
+        Permission::SignEvent(Some(1)),
+        Permission::Nip44Encrypt,
+        Permission::Nip44Decrypt,
+    ];
+    d.bunker.restore_session(a, too_many);
+    assert_eq!(d.bunker.sessions().count(), 0);
+
+    // ちょうど上限なら戻す
+    let just = vec![
+        Permission::SignEvent(None),
+        Permission::Nip44Encrypt,
+        Permission::Nip44Decrypt,
+    ];
+    d.bunker.restore_session(a, just);
+
+    // 満杯なら 2 件目は戻さない
+    d.bunker
+        .restore_session(b, vec![Permission::SignEvent(None)]);
+    let clients: Vec<_> = d.bunker.sessions().map(|(pk, _)| pk).collect();
+    assert_eq!(clients, vec![a]);
+}
+
+/// どの操作でも、フラグはセッションの変化と一致すること
+/// セッションに触れる処理を足したら、ここに足すこと
+#[test]
+fn flag_matches_session_changes() {
+    let mut d = Device::new(&[]);
+    assert!(!d.take_changed());
+    let t = d.transport().to_hex();
+
+    let mut a = d.check_flag(|d| d.connected(10, "", ts(0)));
+    let mut b = d.check_flag(|d| d.connected(11, "nip44_encrypt", ts(0)));
+    d.check_flag(|d| d.call(&mut a, "connect", &[&t, "", ""], ts(1))); // 再 connect
+    d.check_flag(|d| d.call(&mut a, "ping", &[], ts(2)));
+    d.check_flag(|d| d.call(&mut b, "sign_event", &[NOTE], ts(2))); // 権限なし
+    d.check_flag(|d| d.bunker.restore_session(a.pubkey(), vec![])); // すでにある
+    d.check_flag(|d| d.call(&mut b, "logout", &[], ts(3)));
+    d.check_flag(|d| d.bunker.revoke_all());
+}
+
+/// restore はセッションが増えても、フラグを立てないこと
+/// restore_sessionは起動時にFlashのデータを読み込む処理である
+/// Flash から読んだものを戻すだけなので、書き戻す必要はない
+#[test]
+fn restore_does_not_raise_flag() {
+    let mut d = Device::new(&[]);
+    let c = Client::new(10, d.transport()).pubkey();
+
+    d.bunker
+        .restore_session(c, vec![Permission::SignEvent(None)]);
+    assert_eq!(d.bunker.sessions().count(), 1);
+    assert!(!d.take_changed());
+}
+
+/// save が失敗したらフラグを下ろさず、次に呼んだときにもう一度 save を呼ぶこと
+/// save には今のセッションが渡ること。フラグが下りていたら save を呼ばないこと
+#[test]
+fn failed_save_keeps_flag() {
+    let mut d = Device::new(&[]);
+    d.connected(10, "", ts(0));
+
+    assert_eq!(d.bunker.save_sessions_with(|_| Err(())), Err(()));
+
+    let mut saved = None;
+    let r = d.bunker.save_sessions_with(|b| {
+        saved = Some(b.sessions().count());
+        Ok::<_, ()>(())
+    });
+    assert_eq!(r, Ok(true));
+    assert_eq!(saved, Some(1));
+
+    let mut called = false;
+    let r = d.bunker.save_sessions_with(|_| {
+        called = true;
+        Ok::<_, ()>(())
+    });
+    assert_eq!(r, Ok(false));
+    assert!(!called);
 }
 
 // ---- 各メソッドの結果 ----

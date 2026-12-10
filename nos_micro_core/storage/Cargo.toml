@@ -1,0 +1,15 @@
+[package]
+name = "storage"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+signer = { path = "../signer" }
+embedded-storage = "0.3.2"
+crc = "3.4.0"
+nostr = { version = "0.45.7", default-features = false, features = ["alloc"] }
+zeroize = "1.9.1"
+
+[dev-dependencies]
+universal-time = { version = "0.3", features = ["std"] }
+mock = { path = "../mock" }
