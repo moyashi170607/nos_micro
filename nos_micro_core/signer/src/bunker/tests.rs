@@ -117,6 +117,30 @@ impl Device {
         self.bunker.save_sessions_with(|_| Ok::<_, ()>(())).unwrap()
     }
 
+    /// 今のセッションを、比べられる形で写す
+    fn snapshot(&self) -> Vec<(PublicKey, Vec<Permission>)> {
+        self.bunker
+            .sessions()
+            .map(|(pk, p)| (pk, p.to_vec()))
+            .collect()
+    }
+
+    /// op の前後でセッションが変わったかと、フラグが一致すること
+    /// 変わったのに立っていない → 立て忘れ
+    /// 変わっていないのに立っている → 余計な書き込み
+    fn check_flag<T>(&mut self, op: impl FnOnce(&mut Self) -> T) -> T {
+        self.take_changed(); // 前の操作の分を下ろしておく
+        let before = self.snapshot();
+        let r = op(self);
+        let changed = self.snapshot() != before;
+        assert_eq!(
+            self.take_changed(),
+            changed,
+            "フラグとセッションの変化が合わない"
+        );
+        r
+    }
+
     /// リクエストを送り、復号した返信を返す
     /// 返信があることと、返信の id がリクエストと一致することも確かめる
     fn call(&mut self, c: &mut Client, method: &str, params: &[&str], now: Timestamp) -> Value {
@@ -773,30 +797,36 @@ fn restore_session_respects_limit() {
     assert_eq!(clients, vec![a]);
 }
 
-/// connect・logout・revoke_all でフラグが立ち、保存に成功すると戻ること
-/// 再 connect・ほかの要求・restore では立たないこと
+/// どの操作でも、フラグはセッションの変化と一致すること
+/// セッションに触れる処理を足したら、ここに足すこと
 #[test]
-fn session_changed_flag() {
+fn flag_matches_session_changes() {
     let mut d = Device::new(&[]);
     assert!(!d.take_changed());
-
-    let mut c = d.connected(10, "", ts(0));
-    assert!(d.take_changed());
-    assert!(!d.take_changed());
-
     let t = d.transport().to_hex();
-    d.call(&mut c, "connect", &[&t, "", ""], ts(1));
-    d.call(&mut c, "ping", &[], ts(2));
+
+    let mut a = d.check_flag(|d| d.connected(10, "", ts(0)));
+    let mut b = d.check_flag(|d| d.connected(11, "nip44_encrypt", ts(0)));
+    d.check_flag(|d| d.call(&mut a, "connect", &[&t, "", ""], ts(1))); // 再 connect
+    d.check_flag(|d| d.call(&mut a, "ping", &[], ts(2)));
+    d.check_flag(|d| d.call(&mut b, "sign_event", &[NOTE], ts(2))); // 権限なし
+    d.check_flag(|d| d.bunker.restore_session(a.pubkey(), vec![])); // すでにある
+    d.check_flag(|d| d.call(&mut b, "logout", &[], ts(3)));
+    d.check_flag(|d| d.bunker.revoke_all());
+}
+
+/// restore はセッションが増えても、フラグを立てないこと
+/// restore_sessionは起動時にFlashのデータを読み込む処理である
+/// Flash から読んだものを戻すだけなので、書き戻す必要はない
+#[test]
+fn restore_does_not_raise_flag() {
+    let mut d = Device::new(&[]);
+    let c = Client::new(10, d.transport()).pubkey();
+
+    d.bunker
+        .restore_session(c, vec![Permission::SignEvent(None)]);
+    assert_eq!(d.bunker.sessions().count(), 1);
     assert!(!d.take_changed());
-
-    d.call(&mut c, "logout", &[], ts(3));
-    assert!(d.take_changed());
-
-    d.bunker.restore_session(c.pubkey(), vec![]);
-    assert!(!d.take_changed());
-
-    d.bunker.revoke_all();
-    assert!(d.take_changed());
 }
 
 /// save が失敗したらフラグを下ろさず、次に呼んだときにもう一度 save を呼ぶこと
