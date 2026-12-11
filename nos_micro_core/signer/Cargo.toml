@@ -4,7 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-nostr = { version = "0.45.7", default-features = false, features = [
+board_traits = { path = "../board_traits" }
+nostr ={ version = "0.45.7", default-features = false, features = [
     "alloc",
     "nip44",
 ] }

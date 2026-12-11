@@ -85,6 +85,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "board_traits"
+version = "0.1.0"
+
+[[package]]
 name = "bridge_protocol"
 version = "0.1.0"
 
@@ -637,6 +641,7 @@ name = "signer"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "board_traits",
  "nostr",
  "percent-encoding",
  "secp256k1",

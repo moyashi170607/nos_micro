@@ -2,11 +2,10 @@ use alloc::format;
 use alloc::string::String;
 use core::fmt::Write;
 
+use board_traits::RngGenerator;
 use nostr::key::PublicKey;
 use nostr::types::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-
-use crate::RngGenerator;
 
 /// RFC 3986 の unreserved（英数字と - _ . ~）以外をエンコードする
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC
