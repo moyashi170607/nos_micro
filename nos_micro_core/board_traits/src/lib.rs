@@ -1,5 +1,6 @@
 #![no_std]
 
+/// 乱数を所得するためtrait
 pub trait RngGenerator {
     /// 乱数で配列を埋める
     /// 真乱数を用いること
@@ -10,4 +11,10 @@ pub trait RngGenerator {
         self.fill(&mut bytes);
         bytes
     }
+}
+
+/// 現在の時間を取得するためのtrait
+pub trait Clock {
+    /// 現在時間をUNIX秒で返す
+    fn now(&self) -> Option<u64>;
 }
