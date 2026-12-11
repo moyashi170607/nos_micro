@@ -82,6 +82,12 @@ impl Bunker {
         self.pairing.cancel();
     }
 
+    /// 指定したクライアントとの接続を切断する
+    pub fn revoke(&mut self, client: &PublicKey) {
+        self.session_vec.remove(client);
+        self.session_changed = true;
+    }
+
     /// 接続済みのクライアントをすべて切断し、ペアリングも閉じる
     /// デバイス本体の操作によって呼び出されることを想定
     pub fn revoke_all(&mut self) {
