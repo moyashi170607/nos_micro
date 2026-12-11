@@ -719,6 +719,26 @@ fn can_pair_again_after_revoke_all() {
     assert_eq!(d.call(&mut c, "ping", &[], ts(2))["result"], "pong");
 }
 
+/// revoke で指定したクライアントだけが切断されること
+/// ほかのクライアントのセッションと、開いているペアリングは残ること
+#[test]
+fn revoke_removes_only_that_client() {
+    let mut d = Device::new(&[]);
+    let mut a = d.connected(10, "", ts(0));
+    let mut b = d.connected(11, "", ts(0));
+    d.issue(ts(1));
+
+    d.bunker.revoke(&a.pubkey());
+
+    assert!(!d.bunker.session_vec.contains(&a.pubkey()));
+    assert!(d.bunker.session_vec.contains(&b.pubkey()));
+    assert!(d.bunker.bunker_uri(ts(2)).is_some());
+
+    // ペアリング中なので捨てられずに返信は来るが、セッションがないので unauthorized
+    assert!(!d.allowed(&mut a, "ping", &[], ts(2)));
+    assert_eq!(d.call(&mut b, "ping", &[], ts(2))["result"], "pong");
+}
+
 /// 保存したセッションを新しい Bunker に戻せば、ペアリングし直さずに使えること
 /// 権限もそのまま戻ること
 #[test]
@@ -812,7 +832,20 @@ fn flag_matches_session_changes() {
     d.check_flag(|d| d.call(&mut b, "sign_event", &[NOTE], ts(2))); // 権限なし
     d.check_flag(|d| d.bunker.restore_session(a.pubkey(), vec![])); // すでにある
     d.check_flag(|d| d.call(&mut b, "logout", &[], ts(3)));
+    let c = d.check_flag(|d| d.connected(12, "", ts(3)));
+    d.check_flag(|d| d.bunker.revoke(&c.pubkey()));
+    d.check_flag(|d| d.bunker.revoke(&c.pubkey())); // 既に接続が切れている場合
     d.check_flag(|d| d.bunker.revoke_all());
+    d.check_flag(|d| d.bunker.revoke_all()); // 既に空の状態
+}
+
+/// セッションが 0 件でも、revoke_all でペアリングは閉じること
+#[test]
+fn revoke_all_closes_pairing_without_sessions() {
+    let mut d = Device::new(&[]);
+    d.issue(ts(0));
+    d.bunker.revoke_all();
+    assert!(d.bunker.bunker_uri(ts(1)).is_none());
 }
 
 /// restore はセッションが増えても、フラグを立てないこと
