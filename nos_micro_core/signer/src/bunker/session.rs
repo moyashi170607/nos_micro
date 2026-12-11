@@ -55,8 +55,13 @@ impl SessionVec {
         self.0.push(session);
     }
 
-    pub(super) fn remove(&mut self, client: &PublicKey) {
-        self.0.retain(|s| s.client != *client);
+    /// 消したら true
+    pub(super) fn remove(&mut self, client: &PublicKey) -> bool {
+        let Some(i) = self.0.iter().position(|s| s.client == *client) else {
+            return false;
+        };
+        self.0.remove(i);
+        true
     }
 
     pub(super) fn clear(&mut self) {
@@ -65,5 +70,9 @@ impl SessionVec {
 
     pub(super) fn is_full(&self, limit: &SessionLimit) -> bool {
         self.0.len() >= limit.max_sessions
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 }
