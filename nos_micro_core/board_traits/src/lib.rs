@@ -56,8 +56,9 @@ pub trait StatusIndicator {
 }
 
 /// ユーザーの入力
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserAction {
-    ///　secretの発行
+    /// secretの発行
     StartPairing,
     /// ペアリングの全解除
     RevokeAll,
