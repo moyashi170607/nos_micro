@@ -1,4 +1,5 @@
 #![no_std]
+#![allow(async_fn_in_trait)]
 
 /// 乱数を所得するためtrait
 pub trait RngGenerator {
@@ -18,4 +19,13 @@ pub trait Clock {
     /// 現在時間をUNIX秒で返す
     /// 時間を取得できないときはNone
     fn now(&self) -> Option<u64>;
+}
+
+/// インターネットと接続するためのtrait
+pub trait InternetConnector {
+    type Error: core::fmt::Debug;
+
+    async fn send(&mut self, message: &str) -> Result<(), Self::Error>;
+
+    async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a str, Self::Error>;
 }
