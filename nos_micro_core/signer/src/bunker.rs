@@ -2,12 +2,12 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use board_traits::RngGenerator;
 use nostr::event::{Event, Kind};
 use nostr::key::PublicKey;
 use nostr::nips::nip44::v2::ConversationKey;
 use nostr::types::Timestamp;
 
-use crate::RngGenerator;
 use crate::bunker::message::{RawRequest, Request, Response};
 use crate::bunker::pairing::Pairing;
 use crate::bunker::seen::Seen;
