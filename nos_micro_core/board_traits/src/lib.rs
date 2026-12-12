@@ -54,3 +54,15 @@ pub enum Status {
 pub trait StatusIndicator {
     fn show(&mut self, status: Status);
 }
+
+/// ユーザーの入力
+pub enum UserAction {
+    ///　secretの発行
+    StartPairing,
+    /// ペアリングの全解除
+    RevokeAll,
+    /// Flashを消去し、再起動
+    HardReset,
+    /// 再起動
+    Restart,
+}
