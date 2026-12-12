@@ -25,8 +25,11 @@ pub trait Clock {
 pub trait InternetConnector {
     type Error: core::fmt::Debug;
 
+    /// 1件メッセージをリレーサーバーに送る
     async fn send(&mut self, message: &str) -> Result<(), Self::Error>;
 
+    /// メッセージが1件届くまで待ち、bufに書き込んだ部分を返す。
+    /// bufに入らないメッセージは捨てる
     async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a str, Self::Error>;
 }
 
