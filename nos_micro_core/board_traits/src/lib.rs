@@ -16,5 +16,6 @@ pub trait RngGenerator {
 /// 現在の時間を取得するためのtrait
 pub trait Clock {
     /// 現在時間をUNIX秒で返す
+    /// 時間を取得できないときはNone
     fn now(&self) -> Option<u64>;
 }
