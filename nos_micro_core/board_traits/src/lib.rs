@@ -29,3 +29,25 @@ pub trait InternetConnector {
 
     async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a str, Self::Error>;
 }
+
+/// プログラムの状態
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// 初期設定待ち
+    Setup,
+    /// ネットワーク、リレーに接続中
+    Connecting,
+    /// リクエスト待ち
+    Ready,
+    /// ペアリング中
+    Pairing,
+    /// 署名した
+    Sign,
+    /// エラー
+    Error,
+}
+
+/// 状態をLED等で示すためのtrait
+pub trait StatusIndicator {
+    fn show(&mut self, status: Status);
+}
