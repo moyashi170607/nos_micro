@@ -6,15 +6,12 @@ edition.workspace = true
 [dependencies]
 nostr = { workspace = true, features = ["nip44"] }
 
-secp256k1 = { version = "0.30", default-features = false, features = [
-    "alloc",
-    "lowmemory",
-] }
+secp256k1 = { workspace = true, features = ["lowmemory"] }
 serde.workspace = true
 serde_json.workspace = true
-base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+base64.workspace = true
 percent-encoding = { version = "2.3", default-features = false }
 
 [dev-dependencies]
-
 universal-time.workspace = true
+mock = { path = "../mock" }

@@ -5,11 +5,10 @@ use super::*;
 use alloc::format;
 use alloc::string::ToString;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
-use nostr::event::{Tag, UnsignedEvent};
+use mock::client::Client;
 use nostr::key::{Keys, SecretKey};
-use nostr::nips::nip44::{self, Nonce, v2};
-use secp256k1::{All, Secp256k1};
+use nostr::nips::nip44::{self, Nonce};
+use secp256k1::Secp256k1;
 use serde_json::{Value, json};
 
 // ---- ヘルパー ----
@@ -160,84 +159,10 @@ impl Device {
     fn connected(&mut self, n: u8, perms: &str, now: Timestamp) -> Client {
         let secret = self.issue(now);
         let t = self.transport().to_hex();
-        let mut c = Client::new(n, self.transport());
+        let mut c = Client::new(sk(n), self.transport());
         let r = self.call(&mut c, "connect", &[&t, &secret, perms], now);
         assert_eq!(r["result"], "ack");
         c
-    }
-}
-
-/// クライアント役（NIP-46 のアプリ）
-struct Client {
-    secp: Secp256k1<All>,
-    keys: Keys,
-    /// 宛先（デバイスの通信用の鍵）
-    remote: PublicKey,
-    conv: ConversationKey,
-    /// リクエストの id に使う
-    next_id: u64,
-    /// ノンスに使う
-    next_nonce: u64,
-}
-
-impl Client {
-    fn new(n: u8, remote: PublicKey) -> Self {
-        let secp = Secp256k1::new();
-        let keys = Keys::new_with_ctx(&secp, sk(n));
-        let conv = ConversationKey::derive(&sk(n), &remote).unwrap();
-        Self {
-            secp,
-            keys,
-            remote,
-            conv,
-            next_id: 0,
-            next_nonce: 0,
-        }
-    }
-
-    fn pubkey(&self) -> PublicKey {
-        self.keys.public_key()
-    }
-
-    /// 平文を会話鍵で暗号化する（ノンスは毎回変える）
-    fn encrypt(&mut self, plain: &str) -> String {
-        self.next_nonce += 1;
-        let mut nonce = [0u8; 32];
-        nonce[..8].copy_from_slice(&self.next_nonce.to_le_bytes());
-        let bytes = v2::encrypt_to_bytes_with_nonce(&self.conv, plain.as_bytes(), nonce).unwrap();
-        STANDARD.encode(bytes)
-    }
-
-    /// 任意の kind・タグ・content で署名済みのイベントを作る
-    fn event(&self, kind: Kind, tags: Vec<Tag>, content: String, created_at: Timestamp) -> Event {
-        let unsigned = UnsignedEvent::new(self.pubkey(), created_at, kind, tags, content);
-        let id = unsigned.compute_id();
-        let sig = self
-            .keys
-            .sign_schnorr_with_aux_rand(&self.secp, id.as_bytes(), &[0; 32]);
-        unsigned.add_signature_with_ctx(&self.secp, sig).unwrap()
-    }
-
-    /// content をデバイス宛ての kind:24133 にする
-    fn wrap(&self, content: String, created_at: Timestamp) -> Event {
-        let tags = vec![Tag::public_key(self.remote)];
-        self.event(Kind::NostrConnect, tags, content, created_at)
-    }
-
-    /// NIP-46 のリクエストを作る。リクエストの id も返す
-    fn request(&mut self, method: &str, params: &[&str], created_at: Timestamp) -> (Event, String) {
-        self.next_id += 1;
-        let id = format!("req-{}", self.next_id);
-        let json = json!({ "id": id, "method": method, "params": params }).to_string();
-        let content = self.encrypt(&json);
-        (self.wrap(content, created_at), id)
-    }
-
-    /// 返信の content を会話鍵で復号し、JSON として読む
-    fn open(&self, res: &Event) -> Value {
-        let bytes = STANDARD.decode(&res.content).unwrap();
-        let plain = v2::decrypt_to_bytes(&self.conv, &bytes).unwrap();
-        serde_json::from_slice(&plain).unwrap()
     }
 }
 
@@ -248,7 +173,7 @@ impl Client {
 #[test]
 fn drops_unknown_client_when_not_pairing() {
     let mut d = Device::new(&[]);
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
     let (req, _) = c.request("ping", &[], ts(0));
     assert!(matches!(d.handle(&req, ts(0)), Err(Error::NotForUs)));
 
@@ -344,7 +269,7 @@ fn seen_remembers_latest_32() {
 fn unreadable_requests_get_no_response() {
     let mut d = Device::new(&[]);
     let mut c = d.connected(10, "", ts(0));
-    let mut other = Client::new(11, d.transport());
+    let mut other = Client::new(sk(11), d.transport());
 
     // 別のクライアントの会話鍵で暗号化されていて、復号できない
     let ev = c.wrap(other.encrypt(PING), ts(1));
@@ -366,13 +291,13 @@ fn secret_is_single_use() {
     let secret = d.issue(ts(0));
     let t = d.transport().to_hex();
 
-    let mut a = Client::new(10, d.transport());
+    let mut a = Client::new(sk(10), d.transport());
     assert_eq!(
         d.call(&mut a, "connect", &[&t, &secret], ts(1))["result"],
         "ack"
     );
 
-    let mut b = Client::new(11, d.transport());
+    let mut b = Client::new(sk(11), d.transport());
     let (req, _) = b.request("connect", &[&t, &secret], ts(2));
     assert!(matches!(d.handle(&req, ts(2)), Err(Error::NotForUs)));
     assert!(!d.bunker.session_vec.contains(&b.pubkey()));
@@ -385,7 +310,7 @@ fn wrong_secret_is_unauthorized_and_not_consumed() {
     let mut d = Device::new(&[]);
     let secret = d.issue(ts(0));
     let t = d.transport().to_hex();
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
 
     let cases = [
         vec![t.as_str(), "wrong"],
@@ -409,7 +334,7 @@ fn wrong_secret_is_unauthorized_and_not_consumed() {
 fn connect_rejects_non_transport_signer_pubkey() {
     let mut d = Device::new(&[]);
     let secret = d.issue(ts(0));
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
 
     let user = d.user().to_hex();
     let r = d.call(&mut c, "connect", &[&user, &secret], ts(1));
@@ -447,7 +372,7 @@ fn secret_expires_after_600_secs() {
     let secret = d.issue(ts(0));
     let t = d.transport().to_hex();
     assert!(d.bunker.bunker_uri(ts(599)).is_some());
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
     assert_eq!(
         d.call(&mut c, "connect", &[&t, &secret], ts(599))["result"],
         "ack"
@@ -457,7 +382,7 @@ fn secret_expires_after_600_secs() {
     let mut d = Device::new(&[]);
     let secret = d.issue(ts(0));
     assert!(d.bunker.bunker_uri(ts(600)).is_none());
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
     let (req, _) = c.request("connect", &[&t, &secret], ts(600));
     assert!(matches!(d.handle(&req, ts(600)), Err(Error::NotForUs)));
 }
@@ -471,7 +396,7 @@ fn cancel_secret_closes_pairing() {
     assert!(d.bunker.bunker_uri(ts(1)).is_none());
 
     let t = d.transport().to_hex();
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
     let (req, _) = c.request("connect", &[&t, &secret], ts(1));
     assert!(matches!(d.handle(&req, ts(1)), Err(Error::NotForUs)));
 }
@@ -485,7 +410,7 @@ fn reissue_invalidates_old_secret() {
     assert_ne!(old, new);
 
     let t = d.transport().to_hex();
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
     let r = d.call(&mut c, "connect", &[&t, &old], ts(1));
     assert_eq!(error_of(&r), Some("unauthorized"));
     assert_eq!(
@@ -520,7 +445,7 @@ fn connect_rejects_when_sessions_full() {
 
     let secret = d.issue(ts(0));
     let t = d.transport().to_hex();
-    let mut c = Client::new(11, d.transport());
+    let mut c = Client::new(sk(11), d.transport());
     let r = d.call(&mut c, "connect", &[&t, &secret, ""], ts(0));
     assert_eq!(error_of(&r), Some("too many sessions"));
 
@@ -545,7 +470,7 @@ fn missing_permissions_grant_all() {
     // 権限の引数なし
     let secret = d.issue(ts(0));
     let t = d.transport().to_hex();
-    let mut a = Client::new(10, d.transport());
+    let mut a = Client::new(sk(10), d.transport());
     assert_eq!(
         d.call(&mut a, "connect", &[&t, &secret], ts(0))["result"],
         "ack"
@@ -631,7 +556,7 @@ fn permissions_limit_counts_unique() {
 
     let secret = d.issue(ts(0));
     let t = d.transport().to_hex();
-    let mut c = Client::new(11, d.transport());
+    let mut c = Client::new(sk(11), d.transport());
     let perms = "sign_event:1,sign_event:7,nip44_encrypt,nip44_decrypt";
     let r = d.call(&mut c, "connect", &[&t, &secret, perms], ts(0));
     assert_eq!(error_of(&r), Some("invalid params"));
@@ -645,7 +570,7 @@ fn permissions_limit_counts_unique() {
 fn unconnected_client_is_unauthorized() {
     let mut d = Device::new(&[]);
     d.issue(ts(0));
-    let mut c = Client::new(10, d.transport());
+    let mut c = Client::new(sk(10), d.transport());
 
     let cases = [
         ("ping", vec![]),
@@ -789,8 +714,8 @@ fn restore_session_respects_limit() {
         max_permissions: 3,
     };
     let mut d = Device::with_limit(&[], limit);
-    let a = Client::new(10, d.transport()).pubkey();
-    let b = Client::new(11, d.transport()).pubkey();
+    let a = Client::new(sk(10), d.transport()).pubkey();
+    let b = Client::new(sk(11), d.transport()).pubkey();
 
     // 権限が多すぎるセッションは戻さない
     let too_many = vec![
@@ -854,7 +779,7 @@ fn revoke_all_closes_pairing_without_sessions() {
 #[test]
 fn restore_does_not_raise_flag() {
     let mut d = Device::new(&[]);
-    let c = Client::new(10, d.transport()).pubkey();
+    let c = Client::new(sk(10), d.transport()).pubkey();
 
     d.bunker
         .restore_session(c, vec![Permission::SignEvent(None)]);
