@@ -1,0 +1,20 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+signer = { path = "../signer" }
+storage = { path = "../storage" }
+relay = { path = "../relay" }
+nostr.workspace = true
+embedded-storage.workspace = true
+embedded-hal-async.workspace = true
+futures-util = { version = "0.3", default-features = false, features = [
+    "alloc",
+] }
+
+[dev-dependencies]
+universal-time.workspace = true
+mock = { path = "../mock" }
+serde_json.workspace = true

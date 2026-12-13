@@ -6,8 +6,12 @@ publish = false
 
 [dependencies]
 embedded-storage.workspace = true
-nostr.workspace = true
+nostr = { workspace = true, features = ["nip44"] }
 relay = { path = "../relay" }
+secp256k1.workspace = true
+base64.workspace = true
+serde_json.workspace = true
+embedded-hal-async.workspace = true
 
 [dev-dependencies]
 universal-time.workspace = true
