@@ -25,6 +25,9 @@ pub trait InternetConnector {
 }
 
 /// リレーとの接続1本
+/// - サーバーの ping に pong を返す
+/// - 一定時間ごとに ping を送り、pong が返ってこなければ接続が死んだとみなす
+/// - 実装がpingを受け持つこと
 pub trait Connection {
     type Error: core::fmt::Debug;
 
@@ -32,7 +35,8 @@ pub trait Connection {
     async fn send(&mut self, message: &[u8]) -> Result<(), Self::Error>;
 
     /// 1件届くまで待ち、bufに書き込んだ部分を返す
-    /// bufに入らないメッセージは捨てる
-    /// 途中で Future を捨てたら、接続し直すこと
+    /// - bufに入らないメッセージは捨てる
+    /// - 接続が死んだら（pong が返らない・相手が閉じた）Err を返す
+    /// - 途中で Future を捨てたら、接続し直すこと
     async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a [u8], Self::Error>;
 }
