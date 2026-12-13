@@ -85,10 +85,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "board_traits"
-version = "0.1.0"
-
-[[package]]
 name = "bridge_protocol"
 version = "0.1.0"
 
@@ -573,7 +569,6 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 name = "relay"
 version = "0.1.0"
 dependencies = [
- "board_traits",
  "nostr",
  "serde",
  "serde_json",
@@ -652,7 +647,6 @@ name = "signer"
 version = "0.1.0"
 dependencies = [
  "base64",
- "board_traits",
  "nostr",
  "percent-encoding",
  "secp256k1",

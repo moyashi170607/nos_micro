@@ -1,5 +1,3 @@
-use board_traits::Server;
-
 pub fn parse_ws_url(url: &str) -> Option<Server<'_>> {
     let (tls, rest) = match url.strip_prefix("wss://") {
         Some(r) => (true, r),
