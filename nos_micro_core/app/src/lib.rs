@@ -3,6 +3,9 @@
 extern crate alloc;
 use nostr::types::Timestamp;
 
+pub mod boot;
+pub mod run;
+
 /// 今の時刻を返すためのtrait
 /// ボード側で実装する
 pub trait Clock {
