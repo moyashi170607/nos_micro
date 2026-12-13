@@ -5,11 +5,11 @@ edition.workspace = true
 
 [dependencies]
 signer = { path = "../signer" }
-embedded-storage = "0.3.2"
+embedded-storage.workspace = true
 crc = "3.4.0"
-nostr = { version = "0.45.7", default-features = false, features = ["alloc"] }
+nostr.workspace = true
 zeroize = "1.9.1"
 
 [dev-dependencies]
-universal-time = { version = "0.3", features = ["std"] }
+universal-time.workspace = true
 mock = { path = "../mock" }
