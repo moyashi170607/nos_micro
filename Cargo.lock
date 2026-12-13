@@ -22,6 +22,7 @@ dependencies = [
  "mock",
  "nostr",
  "relay",
+ "serde_json",
  "signer",
  "storage",
  "universal-time",
@@ -513,6 +514,7 @@ name = "mock"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "embedded-hal-async",
  "embedded-storage",
  "nostr",
  "relay",

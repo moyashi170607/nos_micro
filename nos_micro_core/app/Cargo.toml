@@ -9,7 +9,7 @@ storage = { path = "../storage" }
 relay = { path = "../relay" }
 nostr.workspace = true
 embedded-storage.workspace = true
-embedded-hal-async = "1.0"
+embedded-hal-async.workspace = true
 futures-util = { version = "0.3", default-features = false, features = [
     "alloc",
 ] }
@@ -17,3 +17,4 @@ futures-util = { version = "0.3", default-features = false, features = [
 [dev-dependencies]
 universal-time.workspace = true
 mock = { path = "../mock" }
+serde_json.workspace = true

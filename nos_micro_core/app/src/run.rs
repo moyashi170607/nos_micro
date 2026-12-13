@@ -261,3 +261,6 @@ impl Backoff {
         wait
     }
 }
+
+#[cfg(test)]
+mod tests;

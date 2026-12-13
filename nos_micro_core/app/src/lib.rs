@@ -6,6 +6,9 @@ use nostr::types::Timestamp;
 pub mod boot;
 pub mod run;
 
+#[cfg(test)]
+mod test_util;
+
 /// 今の時刻を返すためのtrait
 /// ボード側で実装する
 pub trait Clock {

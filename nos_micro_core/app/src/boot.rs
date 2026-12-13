@@ -131,3 +131,6 @@ fn new_bunker<R: RngGenerator>(
     let signer = Signer::new(user?, transport, &rng.byte32());
     Some(Bunker::new(signer, relays, limit))
 }
+
+#[cfg(test)]
+mod tests;

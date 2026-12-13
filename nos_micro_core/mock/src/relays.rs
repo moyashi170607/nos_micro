@@ -99,6 +99,15 @@ impl MockRelays {
             conn.push_raw(json.to_string());
         }
     }
+
+    /// host のリレーに今までつないだ回数（切れたものも数える）
+    pub fn connections(&self, host: &str) -> usize {
+        let s = self.state.borrow();
+        if !s.relays.contains_key(host) {
+            no_relay(host);
+        }
+        s.conns.iter().filter(|c| c.host == host).count()
+    }
 }
 
 impl State {
