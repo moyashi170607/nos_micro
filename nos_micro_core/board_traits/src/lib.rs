@@ -24,9 +24,18 @@ pub trait Clock {
 }
 
 /// 接続先のサーバー
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Server<'a> {
-    /// リレーなど
-    WebSocket { url: &'a str },
+    /// リレーなど（ws:// / wss://）
+    /// URL は分割してから渡す（relay::server::parse_ws_url）
+    WebSocket {
+        /// wss:// なら true
+        tls: bool,
+        host: &'a str,
+        port: u16,
+        /// "/" から始まる。クエリも含む
+        path: &'a str,
+    },
     /// NTP など
     Udp { host: &'a str, port: u16 },
 }
@@ -35,11 +44,22 @@ pub enum Server<'a> {
 pub trait InternetConnector {
     type Error: core::fmt::Debug;
 
+    /// 接続1本ぶんの作業領域（TCP・TLS のバッファなど）
+    /// 呼び出し側が接続ごとに1つ用意し、再接続では使い回す
+    type Buffers: Default;
+
+    /// connect が返す接続。connector と Buffers を借りる
+    type Connection<'a>: Connection<Error = Self::Error>
+    where
+        Self: 'a;
+
     /// サーバーに接続する
+    /// server の文字列は connect の間だけ借りる
     async fn connect<'a>(
-        &'a mut self,
+        &'a self,
         server: Server<'_>,
-    ) -> Result<impl Connection<Error = Self::Error>, Self::Error>;
+        buffers: &'a mut Self::Buffers,
+    ) -> Result<Self::Connection<'a>, Self::Error>;
 }
 
 /// サーバーとの接続1本
