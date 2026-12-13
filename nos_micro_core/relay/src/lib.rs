@@ -3,6 +3,7 @@
 extern crate alloc;
 
 pub mod connector;
-pub mod event;
+mod event;
+pub mod message;
 pub mod server;
 pub mod subscription;
