@@ -6,12 +6,38 @@ use serde::de::{self, Deserialize, Deserializer, IgnoredAny, SeqAccess, Visitor}
 
 use crate::event::RawEvent;
 
+/// CLOSED の理由（NIP-01 の機械向けの接頭辞）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosedReason {
+    /// auth-required: AUTH してから REQ し直す
+    AuthRequired,
+    /// rate-limited: 長めに待ってからつなぎ直す
+    RateLimited,
+    /// それ以外
+    Other,
+}
+
+impl ClosedReason {
+    /// "auth-required: ..." の ':' より前で分ける
+    fn from_message(message: &str) -> Self {
+        match message.split_once(':').map(|(prefix, _)| prefix) {
+            Some("auth-required") => Self::AuthRequired,
+            Some("rate-limited") => Self::RateLimited,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum RelayMessage<'a> {
     /// `["EVENT", <subscription_id>, <event>]`
     Event { sub_id: &'a str, event: Event },
     /// `["CLOSED", <subscription_id>, <message>]`
-    Closed { sub_id: &'a str, message: String },
+    Closed {
+        sub_id: &'a str,
+        reason: ClosedReason,
+        message: String,
+    },
     /// それ以外（EOSE・OK・NOTICE・AUTH など）。中身は読まない
     Other,
 }
@@ -58,8 +84,14 @@ impl<'de> Visitor<'de> for MessageVisitor {
             }
             "CLOSED" => {
                 let sub_id = next(&mut seq)?;
-                let message = next(&mut seq)?;
-                RelayMessage::Closed { sub_id, message }
+                let message: String = next(&mut seq)?;
+                let reason = ClosedReason::from_message(&message);
+
+                RelayMessage::Closed {
+                    sub_id,
+                    reason,
+                    message,
+                }
             }
             _ => RelayMessage::Other,
         };
@@ -115,18 +147,32 @@ mod tests {
 
     /// CLOSED からサブスクリプション ID と理由を読むこと
     #[test]
-    fn reads_closed() {
-        let json = json!(["CLOSED", SUBSCRIPTION_ID, "error: shutting down"]).to_string();
-
-        match RelayMessage::parse(json.as_bytes()) {
-            Some(RelayMessage::Closed { sub_id, message }) => {
-                assert_eq!(sub_id, SUBSCRIPTION_ID);
-                assert_eq!(message, "error: shutting down");
+    fn reads_closed_reason() {
+        for (message, want) in [
+            (
+                "auth-required: we only serve authenticated users",
+                ClosedReason::AuthRequired,
+            ),
+            ("rate-limited: slow down", ClosedReason::RateLimited),
+            ("error: shutting down", ClosedReason::Other),
+            // 接頭辞がない
+            ("", ClosedReason::Other),
+        ] {
+            let json = json!(["CLOSED", SUBSCRIPTION_ID, message]).to_string();
+            match RelayMessage::parse(json.as_bytes()) {
+                Some(RelayMessage::Closed {
+                    sub_id,
+                    reason,
+                    message: got,
+                }) => {
+                    assert_eq!(sub_id, SUBSCRIPTION_ID);
+                    assert_eq!(reason, want, "{message}");
+                    assert_eq!(got, message);
+                }
+                other => panic!("{other:?}"),
             }
-            other => panic!("{other:?}"),
         }
     }
-
     /// EVENT・CLOSED 以外は Other
     /// 後ろに残った要素も読み捨てること（残すと serde_json が trailing characters のエラーにする）
     #[test]
@@ -137,7 +183,10 @@ mod tests {
             r#"["COUNT","nip46",{"count":3}]"#,
         ] {
             assert!(
-                matches!(RelayMessage::parse(json.as_bytes()), Some(RelayMessage::Other)),
+                matches!(
+                    RelayMessage::parse(json.as_bytes()),
+                    Some(RelayMessage::Other)
+                ),
                 "{json}"
             );
         }
