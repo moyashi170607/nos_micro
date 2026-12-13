@@ -40,14 +40,3 @@ impl RawEvent<'_> {
         ))
     }
 }
-
-pub fn parse_event_message(msg: &[u8]) -> Option<(&str, Event)> {
-    // ["EVENT", <subscription_id>, <event JSON as defined above>]などのパース
-    let (message_type, sub_id, raw): (&str, &str, RawEvent) = serde_json::from_slice(msg).ok()?;
-
-    if message_type != "EVENT" {
-        return None;
-    }
-
-    Some((sub_id, raw.into_event()?))
-}
