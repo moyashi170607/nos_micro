@@ -10,3 +10,4 @@ serde_json.workspace = true
 
 [dev-dependencies]
 universal-time.workspace = true
+mock = { path = "../mock" }

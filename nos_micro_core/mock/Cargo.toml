@@ -6,3 +6,8 @@ publish = false
 
 [dependencies]
 embedded-storage.workspace = true
+nostr.workspace = true
+relay = { path = "../relay" }
+
+[dev-dependencies]
+universal-time.workspace = true

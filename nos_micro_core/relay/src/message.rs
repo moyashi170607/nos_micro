@@ -80,3 +80,66 @@ where
     seq.next_element()?
         .ok_or_else(|| <A::Error as de::Error>::custom("missing element"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::subscription::SUBSCRIPTION_ID;
+    use serde_json::json;
+
+    /// 秘密鍵 1 の公開鍵
+    const PK: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+    /// EVENT からサブスクリプション ID とイベントを読むこと
+    #[test]
+    fn reads_event() {
+        let event = json!({
+            "id": "11".repeat(32),
+            "pubkey": PK,
+            "created_at": 1_700_000_000u64,
+            "kind": 24133,
+            "tags": [["p", PK]],
+            "content": "hello",
+            "sig": "22".repeat(64),
+        });
+        let json = json!(["EVENT", SUBSCRIPTION_ID, event]).to_string();
+
+        match RelayMessage::parse(json.as_bytes()) {
+            Some(RelayMessage::Event { sub_id, event }) => {
+                assert_eq!(sub_id, SUBSCRIPTION_ID);
+                assert_eq!(event.content, "hello");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// CLOSED からサブスクリプション ID と理由を読むこと
+    #[test]
+    fn reads_closed() {
+        let json = json!(["CLOSED", SUBSCRIPTION_ID, "error: shutting down"]).to_string();
+
+        match RelayMessage::parse(json.as_bytes()) {
+            Some(RelayMessage::Closed { sub_id, message }) => {
+                assert_eq!(sub_id, SUBSCRIPTION_ID);
+                assert_eq!(message, "error: shutting down");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// EVENT・CLOSED 以外は Other
+    /// 後ろに残った要素も読み捨てること（残すと serde_json が trailing characters のエラーにする）
+    #[test]
+    fn other_messages() {
+        for json in [
+            r#"["EOSE","nip46"]"#,
+            r#"["OK","b1a649ebe8b435ec71d3784793f3bbf4b93e64e17568a741aecd4c7ddeafce30",true,""]"#,
+            r#"["COUNT","nip46",{"count":3}]"#,
+        ] {
+            assert!(
+                matches!(RelayMessage::parse(json.as_bytes()), Some(RelayMessage::Other)),
+                "{json}"
+            );
+        }
+    }
+}

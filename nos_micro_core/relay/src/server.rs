@@ -41,3 +41,44 @@ impl<'a> WsServer<'a> {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ws<'a>(tls: bool, host: &'a str, port: u16, path: &'a str) -> WsServer<'a> {
+        WsServer {
+            tls,
+            host,
+            port,
+            path,
+        }
+    }
+
+    /// ホスト・ポート・パスを分けること
+    #[test]
+    fn splits_url() {
+        let cases = [
+            ("wss://relay.example.com", ws(true, "relay.example.com", 443, "/")),
+            ("ws://localhost:7777", ws(false, "localhost", 7777, "/")),
+            // パスの中の ':' をポートと取り違えない
+            ("wss://relay.example.com/a:1?b=2", ws(true, "relay.example.com", 443, "/a:1?b=2")),
+        ];
+        for (url, want) in cases {
+            assert_eq!(WsServer::parse(url), Some(want), "{url}");
+        }
+    }
+
+    /// ホストがない・ホストに使えない文字があるなら None
+    #[test]
+    fn rejects_bad_host() {
+        for url in [
+            "wss:///nostr",
+            "wss://user@relay.example.com",
+            // 非 ASCII のホストは IDNA 変換が要るので受け付けない（ICU を入れない方針）
+            "wss://リレー.example",
+        ] {
+            assert_eq!(WsServer::parse(url), None, "{url}");
+        }
+    }
+}
