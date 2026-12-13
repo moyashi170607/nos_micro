@@ -17,7 +17,7 @@ use serde::Deserialize;
 /// 代わりにid・pubkey・sigを&strのまま受け取り、hex形式として読む。
 /// EventId や PublicKey 型にするとICU が入るので、&str のままにすること。
 #[derive(Deserialize)]
-struct RawEvent<'a> {
+pub(crate) struct RawEvent<'a> {
     id: &'a str,
     pubkey: &'a str,
     created_at: u64,
@@ -28,7 +28,7 @@ struct RawEvent<'a> {
 }
 
 impl RawEvent<'_> {
-    fn into_event(self) -> Option<Event> {
+    pub fn into_event(self) -> Option<Event> {
         Some(Event::new(
             EventId::from_hex(self.id).ok()?,
             PublicKey::from_hex(self.pubkey).ok()?,
