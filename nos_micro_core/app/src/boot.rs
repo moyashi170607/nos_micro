@@ -14,6 +14,22 @@ pub struct Boot {
     pub bunker: Option<Bunker>,
 }
 
+#[derive(Debug)]
+pub enum ImportError<E> {
+    /// すでに取り込んである
+    /// 入れ替えるには工場出荷状態に戻す
+    AlreadyImported,
+    Storage(Error<E>),
+}
+
+impl<E> From<Error<E>> for ImportError<E> {
+    fn from(e: Error<E>) -> Self {
+        Self::Storage(e)
+    }
+}
+
+/// Flash から鍵・設定・セッションを読み込む
+/// 初回起動なら通信用の鍵を作って保存する
 pub fn boot<F: NorFlash, R: RngGenerator>(
     store: &mut Store<F>,
     rng: &mut R,
