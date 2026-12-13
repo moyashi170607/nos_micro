@@ -68,7 +68,15 @@ impl<C: Connection> Subscription<C> {
             .await
             .map_err(Error::ConnectionFail)?;
 
-        Ok(RelayMessage::parse(json).unwrap_or(RelayMessage::Other))
+        Ok(match RelayMessage::parse(json) {
+            Some(RelayMessage::Event { sub_id, .. } | RelayMessage::Closed { sub_id, .. })
+                if sub_id != SUBSCRIPTION_ID =>
+            {
+                RelayMessage::Other
+            }
+            Some(m) => m,
+            None => RelayMessage::Other,
+        })
     }
 
     /// 届いた要求への返信

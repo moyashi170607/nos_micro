@@ -150,3 +150,27 @@ fn subscriptions_on_two_relays_at_once() {
     assert_nothing(&mut a);
     assert_nothing(&mut b);
 }
+
+/// ほかの購読 ID あての EVENT と CLOSED は Other になること
+/// CLOSED を自分の購読が閉じられたと取り違えると、要らない再接続をしてしまう
+#[test]
+fn ignores_other_subscription_ids() {
+    let relays = MockRelays::new([RELAY]);
+    let mut buffers = MockBuffers;
+    let mut sub = subscribe(&relays, RELAY, &mut buffers);
+
+    let raw_event = |sub_id: &str, event: Event| {
+        serde_json::json!(["EVENT", sub_id, event]).to_string()
+    };
+
+    relays.send_raw(RELAY, &raw_event("other", request(1)));
+    relays.send_raw(RELAY, r#"["CLOSED","other","error: shutting down"]"#);
+    // 同じ組み立て方で自分の購読あてなら届く
+    // 上の 2 つが Other になったのは購読 ID のせいで、JSON の形のせいではない
+    relays.send_raw(RELAY, &raw_event(SUBSCRIPTION_ID, request(2)));
+
+    assert_other(&mut sub);
+    assert_other(&mut sub);
+    assert_event(&mut sub, &request(2));
+    assert_nothing(&mut sub);
+}

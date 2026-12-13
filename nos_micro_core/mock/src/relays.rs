@@ -8,6 +8,9 @@
 //! - EVENT: OK を返し、そのリレーの購読のうちフィルタに合うものに流す
 //! - それ以外のメッセージや知らない host は panic（テストの書き間違いか relay の不具合）
 //!
+//! NIP-01 の決まりどおりに組み立てられないメッセージ（ほかの購読あての EVENT など）は、
+//! `send_raw` で生の JSON のまま送る
+//!
 //! receive は、届いているものがなければ Pending を返し、届いたときに waker を起こす
 
 use alloc::collections::{BTreeMap, VecDeque};
@@ -84,6 +87,18 @@ impl MockRelays {
         let s = self.state.borrow();
         s.relays.get(host).unwrap_or_else(|| no_relay(host)).clone()
     }
+
+    /// host のリレーとの接続すべてに、生の JSON を送る
+    /// リレーの不具合や、NIP-01 の決まりどおりに組み立てられないメッセージを試すのに使う
+    pub fn send_raw(&self, host: &str, json: &str) {
+        let mut s = self.state.borrow_mut();
+        if !s.relays.contains_key(host) {
+            no_relay(host);
+        }
+        for conn in s.conns.iter_mut().filter(|c| c.host == host) {
+            conn.push_raw(json.to_string());
+        }
+    }
 }
 
 impl State {
@@ -132,7 +147,11 @@ impl State {
 
 impl Conn {
     fn push(&mut self, msg: RelayMessage<'_>) {
-        self.inbox.push_back(msg.as_json());
+        self.push_raw(msg.as_json());
+    }
+
+    fn push_raw(&mut self, json: String) {
+        self.inbox.push_back(json);
         if let Some(waker) = self.waker.take() {
             waker.wake();
         }
