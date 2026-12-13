@@ -7,6 +7,7 @@ members = [
     "nos_micro_core/storage",
     "nos_micro_core/mock",
     "nos_micro_core/relay",
+    "nos_micro_core/app/",
 
     "firmware/common",
 ]
