@@ -19,18 +19,40 @@ pub trait Clock {
     /// 現在時間をUNIX秒で返す
     /// 時間を取得できないときはNone
     fn now(&self) -> Option<u64>;
+
+    fn set(&mut self, unix_secs: u64);
+}
+
+/// 接続先のサーバー
+pub enum Server<'a> {
+    /// リレーなど
+    WebSocket { url: &'a str },
+    /// NTP など
+    Udp { host: &'a str, port: u16 },
 }
 
 /// インターネットと接続するためのtrait
 pub trait InternetConnector {
     type Error: core::fmt::Debug;
 
-    /// 1件メッセージをリレーサーバーに送る
-    async fn send(&mut self, message: &str) -> Result<(), Self::Error>;
+    /// サーバーに接続する
+    async fn connect<'a>(
+        &'a mut self,
+        server: Server<'_>,
+    ) -> Result<impl Connection<Error = Self::Error>, Self::Error>;
+}
 
-    /// メッセージが1件届くまで待ち、bufに書き込んだ部分を返す。
+/// サーバーとの接続1本
+pub trait Connection {
+    type Error: core::fmt::Debug;
+
+    /// 1件送る
+    async fn send(&mut self, message: &[u8]) -> Result<(), Self::Error>;
+
+    /// 1件届くまで待ち、bufに書き込んだ部分を返す
     /// bufに入らないメッセージは捨てる
-    async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a str, Self::Error>;
+    /// 途中で Future を捨てたら、接続し直すこと
+    async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a [u8], Self::Error>;
 }
 
 /// プログラムの状態
