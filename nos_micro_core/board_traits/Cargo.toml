@@ -1,4 +1,0 @@
-[package]
-name = "board_traits"
-version.workspace = true
-edition.workspace = true
