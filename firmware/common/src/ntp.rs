@@ -19,7 +19,7 @@ const NTP_PORT: u16 = 123;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 失敗したときの待ち時間
 const RETRY: Duration = Duration::from_secs(30);
-/// 合わせたあと、次に合わせ直すまで
+/// 合わせ直す間隔の初期値
 const RESYNC: Duration = Duration::from_secs(10 * 60);
 /// KoD の RATE で間隔を延ばすときの上限
 const BACKOFF_MAX: Duration = Duration::from_secs(4 * 60 * 60);
@@ -28,16 +28,6 @@ const BACKOFF_MAX: Duration = Duration::from_secs(4 * 60 * 60);
 const MAX_FAILURES: u8 = 3;
 
 pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
-    let mut rx_meta = [PacketMetadata::EMPTY; 4];
-    let mut rx_buf = [0u8; 128];
-    let mut tx_meta = [PacketMetadata::EMPTY; 4];
-    let mut tx_buf = [0u8; 128];
-
-    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
-
-    socket.bind(0).unwrap();
-
-    let socket_wrap = UdpSocketWrapper::new(socket);
     let context = NtpContext::new(EmbassyTimestampGenerator::default());
 
     // DENY / RSTR で拒否されたサーバー
@@ -47,25 +37,25 @@ pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
     let mut current = 0;
     // 今のサーバーで続けて失敗した回数
     let mut failures: u8 = 0;
-    let mut backoff = RETRY;
+    // 合わせ直す間隔 RATEを受けると倍になり、サーバーを替えるとRESYNCに
+    let mut interval = RESYNC;
 
     loop {
         stack.wait_config_up().await;
 
         let host = DEFAULT_NTP_SERVERS[current];
 
-        let wait = match sync_once(stack, &socket_wrap, context, host).await {
+        let wait = match sync_once(stack, context, host).await {
             Ok((unix_us, at)) => {
                 clock.set(unix_us, at);
                 failures = 0;
-                backoff = RETRY;
-                RESYNC
+                interval
             }
 
             Err(Error::KissOfDeath(KissOfDeathCode::Rate)) => {
                 failures = 0;
-                backoff = (backoff * 2).min(BACKOFF_MAX);
-                backoff
+                interval = (interval * 2).clamp(RESYNC, BACKOFF_MAX);
+                interval
             }
 
             Err(Error::KissOfDeath(KissOfDeathCode::Deny))
@@ -81,7 +71,7 @@ pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
                 };
                 current = next;
                 failures = 0;
-                backoff = RETRY;
+                interval = RESYNC;
                 continue;
             }
 
@@ -91,7 +81,7 @@ pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
                     // 次の使えるサーバーへ。ほかが全部拒否済みなら今のサーバーのまま
                     current = next_server(&denied, current).unwrap_or(current);
                     failures = 0;
-                    backoff = RETRY;
+                    interval = RESYNC;
                 }
                 RETRY
             }
@@ -104,7 +94,6 @@ pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
 /// 1回問い合わせて(UNIX 時刻[µs], そのときの Instant) を返す
 async fn sync_once(
     stack: Stack<'_>,
-    socket: &UdpSocketWrapper<'_>,
     context: NtpContext<EmbassyTimestampGenerator>,
     host: &str,
 ) -> sntpc::Result<(u64, Instant)> {
@@ -120,7 +109,18 @@ async fn sync_once(
 
     let server = SocketAddr::new(ip, NTP_PORT);
 
-    let res = with_timeout(RESPONSE_TIMEOUT, get_time(server, socket, context))
+    let mut rx_meta = [PacketMetadata::EMPTY; 1];
+    let mut rx_buf = [0u8; 64];
+    let mut tx_meta = [PacketMetadata::EMPTY; 1];
+    let mut tx_buf = [0u8; 64];
+
+    let mut socket = UdpSocket::new(stack, &mut rx_meta, &mut rx_buf, &mut tx_meta, &mut tx_buf);
+
+    socket.bind(0).map_err(|_| Error::Network)?;
+
+    let socket_wrap = UdpSocketWrapper::new(socket);
+
+    let res = with_timeout(RESPONSE_TIMEOUT, get_time(server, &socket_wrap, context))
         .await
         .map_err(|_| Error::Network)??;
 
