@@ -6,11 +6,11 @@ use nostr::types::Timestamp;
 
 type Base = Option<(u64, Instant)>;
 
-pub struct NtpClock {
+pub struct BoardClock {
     base: Mutex<CriticalSectionRawMutex, Cell<Base>>,
 }
 
-impl NtpClock {
+impl BoardClock {
     pub const fn new() -> Self {
         Self {
             base: Mutex::new(Cell::new(None)),
@@ -22,7 +22,13 @@ impl NtpClock {
     }
 }
 
-impl app::Clock for NtpClock {
+impl Default for BoardClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl app::Clock for BoardClock {
     fn now(&self) -> Option<Timestamp> {
         let (unix_us, at) = self.base.lock(|b| b.get())?;
         let now_us = unix_us + at.elapsed().as_micros();
