@@ -12,7 +12,7 @@ use sntpc_time_embassy::EmbassyTimestampGenerator;
 
 use crate::clock::BoardClock;
 
-const DEFAULT_NTP_SERVER: &str = "time.google.com";
+const DEFAULT_NTP_SERVERS: [&str; 3] = ["time.google.com", "time.cloudflare.com", "time.aws.com"];
 const NTP_PORT: u16 = 123;
 
 /// 応答を待つ時間
@@ -23,6 +23,9 @@ const RETRY: Duration = Duration::from_secs(30);
 const RESYNC: Duration = Duration::from_secs(10 * 60);
 /// KoD の RATE で間隔を延ばすときの上限
 const BACKOFF_MAX: Duration = Duration::from_secs(4 * 60 * 60);
+
+/// 同じサーバーで何回続けて失敗したら次へ移るか
+const MAX_FAILURES: u8 = 3;
 
 pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
     let mut rx_meta = [PacketMetadata::EMPTY; 4];
@@ -37,24 +40,61 @@ pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
     let socket_wrap = UdpSocketWrapper::new(socket);
     let context = NtpContext::new(EmbassyTimestampGenerator::default());
 
+    // DENY / RSTR で拒否されたサーバー
+    // true のものには二度と送らない
+    let mut denied = [false; DEFAULT_NTP_SERVERS.len()];
+    // 今使っているサーバーの番号
+    let mut current = 0;
+    // 今のサーバーで続けて失敗した回数
+    let mut failures: u8 = 0;
     let mut backoff = RETRY;
 
     loop {
         stack.wait_config_up().await;
 
-        let wait = match sync_once(stack, &socket_wrap, context).await {
+        let host = DEFAULT_NTP_SERVERS[current];
+
+        let wait = match sync_once(stack, &socket_wrap, context, host).await {
             Ok((unix_us, at)) => {
                 clock.set(unix_us, at);
+                failures = 0;
                 backoff = RETRY;
                 RESYNC
             }
 
             Err(Error::KissOfDeath(KissOfDeathCode::Rate)) => {
+                failures = 0;
                 backoff = (backoff * 2).min(BACKOFF_MAX);
                 backoff
             }
 
-            Err(_) => RETRY,
+            Err(Error::KissOfDeath(KissOfDeathCode::Deny))
+            | Err(Error::KissOfDeath(KissOfDeathCode::Rstr)) => {
+                // このサーバーには二度と送らない
+                denied[current] = true;
+                let Some(next) = next_server(&denied, current) else {
+                    // 全サーバーに拒否された
+                    // もうどこにも送れないので止まる
+                    loop {
+                        core::future::pending::<()>().await;
+                    }
+                };
+                current = next;
+                failures = 0;
+                backoff = RETRY;
+                continue;
+            }
+
+            Err(_) => {
+                failures += 1;
+                if failures >= MAX_FAILURES {
+                    // 次の使えるサーバーへ。ほかが全部拒否済みなら今のサーバーのまま
+                    current = next_server(&denied, current).unwrap_or(current);
+                    failures = 0;
+                    backoff = RETRY;
+                }
+                RETRY
+            }
         };
 
         Timer::after(wait).await;
@@ -66,9 +106,10 @@ async fn sync_once(
     stack: Stack<'_>,
     socket: &UdpSocketWrapper<'_>,
     context: NtpContext<EmbassyTimestampGenerator>,
+    host: &str,
 ) -> sntpc::Result<(u64, Instant)> {
     let addr = stack
-        .dns_query(DEFAULT_NTP_SERVER, DnsQueryType::A)
+        .dns_query(host, DnsQueryType::A)
         .await
         .map_err(|_| Error::AddressResolve)?;
 
@@ -90,4 +131,12 @@ async fn sync_once(
         + res.roundtrip() / 2;
 
     Ok((unix_us, at))
+}
+
+/// `from` の次から一周して、拒否されていないサーバーの番号を返す
+/// `from` 自身も最後に見るので、拒否されていなければ `from` が返る
+/// 全サーバーが拒否済みなら None
+fn next_server(denied: &[bool], from: usize) -> Option<usize> {
+    let n = denied.len();
+    (1..=n).map(|i| (from + i) % n).find(|&i| !denied[i])
 }
