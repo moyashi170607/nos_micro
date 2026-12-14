@@ -18,7 +18,7 @@ const NTP_PORT: u16 = 123;
 /// 応答を待つ時間
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// 失敗したときの待ち時間
-const RETRY: Duration = Duration::from_secs(30);
+const RETRY: Duration = Duration::from_secs(60);
 /// 合わせ直す間隔の初期値
 const RESYNC: Duration = Duration::from_secs(10 * 60);
 /// KoD の RATE で間隔を延ばすときの上限
@@ -29,65 +29,110 @@ const MAX_FAILURES: u8 = 3;
 
 pub async fn run_ntp_task(stack: Stack<'_>, clock: &BoardClock) -> ! {
     let context = NtpContext::new(EmbassyTimestampGenerator::default());
-
-    // DENY / RSTR で拒否されたサーバー
-    // true のものには二度と送らない
-    let mut denied = [false; DEFAULT_NTP_SERVERS.len()];
-    // 今使っているサーバーの番号
-    let mut current = 0;
-    // 今のサーバーで続けて失敗した回数
-    let mut failures: u8 = 0;
-    // 合わせ直す間隔 RATEを受けると倍になり、サーバーを替えるとRESYNCに
-    let mut interval = RESYNC;
+    let mut scheduler = Scheduler::<{ DEFAULT_NTP_SERVERS.len() }>::new();
 
     loop {
         stack.wait_config_up().await;
 
-        let host = DEFAULT_NTP_SERVERS[current];
+        let host = DEFAULT_NTP_SERVERS[scheduler.current()];
+        let result = sync_once(stack, context, host).await;
 
-        let wait = match sync_once(stack, context, host).await {
-            Ok((unix_us, at)) => {
-                clock.set(unix_us, at);
-                failures = 0;
-                interval
+        if let Ok((unix_us, at)) = result {
+            clock.set(unix_us, at);
+        }
+
+        match scheduler.on_result(&result) {
+            Next::Wait(wait) => Timer::after(wait).await,
+            Next::Now => {}
+            // もうどこにも送れないので止まる
+            Next::Stop => loop {
+                core::future::pending::<()>().await;
+            },
+        }
+    }
+}
+
+/// 問い合わせのあとに何をするか
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    /// これだけ待ってから次を送る
+    Wait(Duration),
+    /// 待たずに次のサーバーへ送る
+    Now,
+    /// 全サーバーに拒否された。もう送らない
+    Stop,
+}
+
+/// どのサーバーに、いつ送るかを決める。通信はしない
+struct Scheduler<const N: usize> {
+    /// DENY / RSTR で拒否されたサーバー
+    /// true のものには二度と送らない
+    denied: [bool; N],
+    /// 今使っているサーバーの番号
+    current: usize,
+    /// 今のサーバーで続けて失敗した回数
+    failures: u8,
+    /// 合わせ直す間隔 RATEを受けると倍になり、サーバーを替えるとRESYNCに
+    interval: Duration,
+}
+
+impl<const N: usize> Scheduler<N> {
+    const fn new() -> Self {
+        Self {
+            denied: [false; N],
+            current: 0,
+            failures: 0,
+            interval: RESYNC,
+        }
+    }
+
+    /// 次に問い合わせるサーバーの番号
+    fn current(&self) -> usize {
+        self.current
+    }
+
+    /// 問い合わせの結果を受けて、次に何をするかを返す
+    fn on_result<T>(&mut self, result: &sntpc::Result<T>) -> Next {
+        match result {
+            Ok(_) => {
+                self.failures = 0;
+                Next::Wait(self.interval)
             }
 
             Err(Error::KissOfDeath(KissOfDeathCode::Rate)) => {
-                failures = 0;
-                interval = (interval * 2).clamp(RESYNC, BACKOFF_MAX);
-                interval
+                self.failures = 0;
+                self.interval = (self.interval * 2).clamp(RESYNC, BACKOFF_MAX);
+                Next::Wait(self.interval)
             }
 
-            Err(Error::KissOfDeath(KissOfDeathCode::Deny))
-            | Err(Error::KissOfDeath(KissOfDeathCode::Rstr)) => {
+            Err(Error::KissOfDeath(KissOfDeathCode::Deny | KissOfDeathCode::Rstr)) => {
                 // このサーバーには二度と送らない
-                denied[current] = true;
-                let Some(next) = next_server(&denied, current) else {
+                self.denied[self.current] = true;
+                let Some(next) = next_server(&self.denied, self.current) else {
                     // 全サーバーに拒否された
-                    // もうどこにも送れないので止まる
-                    loop {
-                        core::future::pending::<()>().await;
-                    }
+                    return Next::Stop;
                 };
-                current = next;
-                failures = 0;
-                interval = RESYNC;
-                continue;
+                self.switch_to(next);
+                Next::Now
             }
 
             Err(_) => {
-                failures += 1;
-                if failures >= MAX_FAILURES {
+                self.failures += 1;
+                if self.failures >= MAX_FAILURES {
                     // 次の使えるサーバーへ。ほかが全部拒否済みなら今のサーバーのまま
-                    current = next_server(&denied, current).unwrap_or(current);
-                    failures = 0;
-                    interval = RESYNC;
+                    let next = next_server(&self.denied, self.current).unwrap_or(self.current);
+                    self.switch_to(next);
                 }
-                RETRY
+                Next::Wait(RETRY)
             }
-        };
+        }
+    }
 
-        Timer::after(wait).await;
+    /// サーバーを替えて、失敗回数と間隔を最初に戻す
+    fn switch_to(&mut self, next: usize) {
+        self.current = next;
+        self.failures = 0;
+        self.interval = RESYNC;
     }
 }
 
@@ -140,3 +185,6 @@ fn next_server(denied: &[bool], from: usize) -> Option<usize> {
     let n = denied.len();
     (1..=n).map(|i| (from + i) % n).find(|&i| !denied[i])
 }
+
+#[cfg(test)]
+mod tests;

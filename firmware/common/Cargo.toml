@@ -15,3 +15,12 @@ embassy-sync.workspace = true
 sntpc.workspace = true
 sntpc-net-embassy.workspace = true
 sntpc-time-embassy.workspace = true
+
+[dev-dependencies]
+# ホストには時計のドライバがないので、テストでは MockDriver を使う
+# executor がないので、タイマーキューは embassy-time 側の汎用のものを使う
+embassy-time = { workspace = true, features = [
+    "mock-driver",
+    "generic-queue-8",
+] }
+critical-section.workspace = true
