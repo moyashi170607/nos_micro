@@ -4,4 +4,23 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-embedded-hal = "1.0.0"
+app = { path = "../../nos_micro_core/app" }
+nostr.workspace = true
+embedded-hal.workspace = true
+
+embassy-net = { workspace = true, features = ["proto-ipv4", "udp", "dns"] }
+embassy-time.workspace = true
+embassy-sync.workspace = true
+
+sntpc.workspace = true
+sntpc-net-embassy.workspace = true
+sntpc-time-embassy.workspace = true
+
+[dev-dependencies]
+# ホストには時計のドライバがないので、テストでは MockDriver を使う
+# executor がないので、タイマーキューは embassy-time 側の汎用のものを使う
+embassy-time = { workspace = true, features = [
+    "mock-driver",
+    "generic-queue-8",
+] }
+critical-section.workspace = true
