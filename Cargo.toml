@@ -27,12 +27,17 @@ serde = { version = "1.0.229", default-features = false, features = [
 serde_json = { version = "1.0.154", default-features = false, features = [
     "alloc",
 ] }
+
+embedded-hal = "1.0"
+
 embedded-storage = "0.3.2"
 # nostr が使っている版とそろえる（Keys::new_with_ctx などに Secp256k1 を渡すため）
 secp256k1 = { version = "0.30", default-features = false, features = ["alloc"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # app と mock で DelayNs をそろえる
 embedded-hal-async = "1.0"
+
+embassy-net = "0.9.1"
 
 # テスト専用
 universal-time = { version = "0.3", features = ["std"] }
