@@ -20,7 +20,7 @@ impl<E> From<HttpError<E>> for HandshakeError<E> {
     }
 }
 
-async fn handshake<S: Read + Write>(
+pub(super) async fn handshake<S: Read + Write>(
     io: &mut S,
     host: &str,
     path: &str,
