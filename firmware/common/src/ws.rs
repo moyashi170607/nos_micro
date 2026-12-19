@@ -19,6 +19,9 @@ pub mod handshake;
 const PING_INTERVAL: Duration = Duration::from_secs(30);
 /// フレームが届き始めてから、届き終わるまでの上限
 const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+/// 送り終わるまでの上限
+/// embassy-net の flush は相手の ACK を待つので、相手が死んでいると戻らない
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub enum WsError<E> {
@@ -127,13 +130,19 @@ impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
     }
 
     /// クライアントからのフレームは毎回新しい鍵でマスクする
+    /// 打ち切ると送りかけのフレームが残るので、Timeoutの後はこの接続を使わないこと
     async fn send_frame(
         &mut self,
         frame_type: FrameType,
         payload: &[u8],
     ) -> Result<(), WsError<S::Error>> {
         let mask_key = self.rng.next_u32();
-        frame::send(&mut self.io, frame_type, mask_key, payload).await?;
+        with_timeout(
+            SEND_TIMEOUT,
+            frame::send(&mut self.io, frame_type, mask_key, payload),
+        )
+        .await
+        .map_err(|_| WsError::Timeout)??;
 
         Ok(())
     }
@@ -347,5 +356,41 @@ mod tests {
         drop(recv);
 
         assert!(conn.io.tx.is_empty());
+    }
+
+    /// 相手が ACK を返さなくなったら、send は SEND_TIMEOUT で Timeout
+    #[test]
+    fn send_times_out_without_ack() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.stop_acking();
+        let mut conn = connected(io);
+
+        let mut send = Stepper::new(conn.send(b"hi"));
+        assert!(send.step().is_none());
+        advance(SEND_TIMEOUT);
+        assert!(matches!(send.step(), Some(Err(WsError::Timeout))));
+    }
+
+    /// 相手が死んでいて ping を送り終われなくても、止まらずに Timeout になること
+    #[test]
+    fn unacked_ping_times_out() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.push_quiet();
+        io.stop_acking();
+        let mut conn = connected(io);
+
+        let mut buf = [0; 16];
+        let mut recv = Stepper::new(conn.recv(&mut buf));
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        // ping を書き、ACK を待つ
+        assert!(recv.step().is_none());
+        advance(SEND_TIMEOUT);
+        assert!(matches!(recv.step(), Some(Err(WsError::Timeout))));
+        drop(recv);
+
+        assert_eq!(pings(&conn.io.tx), 1);
     }
 }

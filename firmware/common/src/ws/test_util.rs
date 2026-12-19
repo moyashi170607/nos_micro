@@ -15,13 +15,15 @@ enum Rx {
 }
 
 /// サーバーとの通信路の代わり
-/// Quiet を積まなければ待つことはないので、Future は 1 回の poll で終わる
+/// Quiet を積まず、stop_acking も呼ばなければ待つことはないので、Future は 1 回の poll で終わる
 #[derive(Default)]
 pub(super) struct MockIo {
     /// サーバーから届くもの。空になったら切断（read が 0 を返す）
     rx: VecDeque<Rx>,
     /// クライアントが書いたバイト列
     pub(super) tx: Vec<u8>,
+    /// true なら flush が戻らない
+    acking_stopped: bool,
 }
 
 impl MockIo {
@@ -33,6 +35,12 @@ impl MockIo {
     /// 何も届かない時間を後ろに積む
     pub(super) fn push_quiet(&mut self) {
         self.rx.push_back(Rx::Quiet);
+    }
+
+    /// 相手が ACK を返さなくなる（相手が死んだ）
+    /// write は送信バッファに入るので終わるが、flush は戻らなくなる
+    pub(super) fn stop_acking(&mut self) {
+        self.acking_stopped = true;
     }
 
     /// サーバーからのフレーム（マスクなし）を後ろに積む
@@ -91,6 +99,10 @@ impl Write for MockIo {
     }
 
     async fn flush(&mut self) -> Result<(), Infallible> {
+        if self.acking_stopped {
+            // embassy-net の TcpSocket と同じく、flush は相手の ACK を待つ
+            return core::future::pending().await;
+        }
         Ok(())
     }
 }
