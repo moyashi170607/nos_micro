@@ -6,6 +6,7 @@ use alloc::format;
 use alloc::string::ToString;
 
 use mock::client::Client;
+use mock::rng::CounterRng;
 use nostr::key::{Keys, SecretKey};
 use nostr::nips::nip44::{self, Nonce};
 use secp256k1::Secp256k1;
@@ -60,20 +61,6 @@ fn signed_event(v: &Value) -> Event {
     serde_json::from_str(v["result"].as_str().unwrap()).unwrap()
 }
 
-/// 決定的な乱数
-/// 呼ぶたびに値が変わるので、ノンスや secret が重複しない
-struct CounterRng(u64);
-
-impl RngGenerator for CounterRng {
-    fn fill(&mut self, dest: &mut [u8]) {
-        self.0 += 1;
-        dest.fill(0x5a);
-        let n = self.0.to_le_bytes();
-        let len = dest.len().min(n.len());
-        dest[..len].copy_from_slice(&n[..len]);
-    }
-}
-
 /// デバイス役: user = 1, transport = 3
 struct Device {
     bunker: Bunker,
@@ -91,7 +78,7 @@ impl Device {
         let relays = relays.iter().map(|r| r.to_string()).collect();
         Self {
             bunker: Bunker::new(signer, relays, limit),
-            rng: CounterRng(0),
+            rng: CounterRng::default(),
         }
     }
 

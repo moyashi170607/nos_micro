@@ -36,6 +36,11 @@ secp256k1 = { version = "0.30", default-features = false, features = ["alloc"] }
 base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 # app と mock で DelayNs をそろえる
 embedded-hal-async = "1.0"
+# 乱数の trait。embedded-tls 0.19・embassy-rp の Trng・rand_chacha 0.3 と版をそろえる
+# 上げるときは embedded-tls が対応してから、全クレートまとめて上げる
+rand_core = { version = "0.6", default-features = false }
+# TRNG で取ったシード値から乱数を作る CSPRNG。0.3 は rand_core 0.6 系
+rand_chacha = { version = "0.3", default-features = false }
 
 # embassy 系
 embassy-net = "0.9.1"

@@ -3,10 +3,10 @@ use alloc::vec::Vec;
 
 use embedded_storage::nor_flash::NorFlash;
 use nostr::key::SecretKey;
+use rand_core::CryptoRngCore;
 use signer::{
-    RngGenerator,
     bunker::{Bunker, SessionLimit},
-    generate_secret_key,
+    byte32, generate_secret_key,
     signer::Signer,
 };
 use storage::{Error, NetworkConfig, SecretKeys, Store};
@@ -36,7 +36,7 @@ impl<E> From<Error<E>> for ImportError<E> {
 
 /// Flash から鍵・設定・セッションを読み込む
 /// 初回起動なら通信用の鍵を作って保存する
-pub fn boot<F: NorFlash, R: RngGenerator>(
+pub fn boot<F: NorFlash, R: CryptoRngCore>(
     store: &mut Store<F>,
     rng: &mut R,
     limit: SessionLimit,
@@ -73,7 +73,7 @@ pub fn boot<F: NorFlash, R: RngGenerator>(
 
 /// 起動後に受け取ったユーザーの鍵を Flash に保存し、Bunker を作る
 /// boot の bunker が None だったときに呼ぶ。relays には boot が返した network.bunker_relays を渡す
-pub fn import_user_key<F: NorFlash, R: RngGenerator>(
+pub fn import_user_key<F: NorFlash, R: CryptoRngCore>(
     store: &mut Store<F>,
     rng: &mut R,
     user: SecretKey,
@@ -104,7 +104,7 @@ pub fn import_user_key<F: NorFlash, R: RngGenerator>(
 /// 鍵を読み込む。初回起動なら通信用の鍵を作って保存する
 /// 壊れていたら作り直さずにエラーにする
 /// 通信用の鍵が変わると、ペアリング済みのクライアントがすべてつながらなくなるため
-fn load_or_create_keys<F: NorFlash, R: RngGenerator>(
+fn load_or_create_keys<F: NorFlash, R: CryptoRngCore>(
     store: &mut Store<F>,
     rng: &mut R,
 ) -> Result<SecretKeys, Error<F::Error>> {
@@ -121,14 +121,14 @@ fn load_or_create_keys<F: NorFlash, R: RngGenerator>(
 }
 
 /// ユーザーの鍵があれば Bunker を作る。なければ None
-fn new_bunker<R: RngGenerator>(
+fn new_bunker<R: CryptoRngCore>(
     keys: SecretKeys,
     rng: &mut R,
     relays: Vec<String>,
     limit: SessionLimit,
 ) -> Option<Bunker> {
     let SecretKeys { transport, user } = keys;
-    let signer = Signer::new(user?, transport, &rng.byte32());
+    let signer = Signer::new(user?, transport, &byte32(rng));
     Some(Bunker::new(signer, relays, limit))
 }
 

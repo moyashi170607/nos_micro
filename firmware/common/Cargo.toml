@@ -26,6 +26,8 @@ edge-ws.workspace = true
 embedded-tls.workspace = true
 embedded-io-async.workspace = true
 edge-http.workspace = true
+rand_core.workspace = true
+rand_chacha.workspace = true
 
 [dev-dependencies]
 # ホストには時計のドライバがないので、テストでは MockDriver を使う

@@ -6,4 +6,5 @@ pub mod client;
 pub mod flash;
 pub mod future;
 pub mod relays;
+pub mod rng;
 pub mod time;

@@ -4,8 +4,9 @@ use mock::flash::MockFlash;
 use mock::time::MockTime;
 use nostr::key::SecretKey;
 use nostr::types::Timestamp;
-use signer::RngGenerator;
 use storage::Layout;
+
+pub use mock::rng::CounterRng;
 
 use crate::Clock;
 
@@ -33,21 +34,6 @@ pub fn sk(n: u8) -> SecretKey {
     let mut b = [0u8; 32];
     b[31] = n;
     SecretKey::from_slice(&b).unwrap()
-}
-
-/// 決定的な乱数
-/// 呼ぶたびに値が変わるので、鍵を作り直すと別の鍵になる
-#[derive(Default)]
-pub struct CounterRng(u64);
-
-impl RngGenerator for CounterRng {
-    fn fill(&mut self, dest: &mut [u8]) {
-        self.0 += 1;
-        dest.fill(0x5a);
-        let n = self.0.to_le_bytes();
-        let len = dest.len().min(n.len());
-        dest[..len].copy_from_slice(&n[..len]);
-    }
 }
 
 impl Clock for MockTime {
