@@ -6,12 +6,20 @@ use std::collections::VecDeque;
 use edge_ws::{FrameHeader, FrameType};
 use embedded_io_async::{ErrorType, Read, Write};
 
+/// サーバーから届くもの
+enum Rx {
+    Byte(u8),
+    /// 何も届かない時間
+    /// read はここで止まる。時間切れで捨てられたら、次の read は続きを読む
+    Quiet,
+}
+
 /// サーバーとの通信路の代わり
-/// 待つことはないので、Future は 1 回の poll で終わる
+/// Quiet を積まなければ待つことはないので、Future は 1 回の poll で終わる
 #[derive(Default)]
 pub(super) struct MockIo {
-    /// サーバーから届くバイト列。空になったら切断（read が 0 を返す）
-    rx: VecDeque<u8>,
+    /// サーバーから届くもの。空になったら切断（read が 0 を返す）
+    rx: VecDeque<Rx>,
     /// クライアントが書いたバイト列
     pub(super) tx: Vec<u8>,
 }
@@ -19,7 +27,12 @@ pub(super) struct MockIo {
 impl MockIo {
     /// 届くバイト列を後ろに積む
     pub(super) fn push_bytes(&mut self, bytes: &[u8]) {
-        self.rx.extend(bytes);
+        self.rx.extend(bytes.iter().map(|&b| Rx::Byte(b)));
+    }
+
+    /// 何も届かない時間を後ろに積む
+    pub(super) fn push_quiet(&mut self) {
+        self.rx.push_back(Rx::Quiet);
     }
 
     /// サーバーからのフレーム（マスクなし）を後ろに積む
@@ -47,9 +60,25 @@ impl ErrorType for MockIo {
 
 impl Read for MockIo {
     async fn read(&mut self, buf: &mut [u8]) -> Result<usize, Infallible> {
-        let len = buf.len().min(self.rx.len());
-        for (dst, src) in buf.iter_mut().zip(self.rx.drain(..len)) {
-            *dst = src;
+        if buf.is_empty() {
+            return Ok(0);
+        }
+
+        if let Some(Rx::Quiet) = self.rx.front() {
+            // 待つ前に取り除くので、待っている read が捨てられたら、次の read は続きを読む
+            // embassy-net の TcpSocket と同じく、待っている間は何も読んでいない
+            self.rx.pop_front();
+            return core::future::pending().await;
+        }
+
+        let mut len = 0;
+        while len < buf.len() {
+            let Some(Rx::Byte(b)) = self.rx.front() else {
+                break;
+            };
+            buf[len] = *b;
+            self.rx.pop_front();
+            len += 1;
         }
         Ok(len)
     }

@@ -10,6 +10,9 @@ pub(super) enum Incoming {
     /// 組み立て終わったメッセージ。
     /// buf の先頭から usize バイト
     Message(usize),
+    /// メッセージの途中の断片をbufに追加した
+    /// 続きを待つ
+    Fragment,
     Ping {
         payload: [u8; MAX_CONTROL_LEN],
         len: usize,
@@ -41,68 +44,70 @@ pub(super) struct Receiver {
 }
 
 impl Receiver {
-    /// メッセージか制御フレームを1つ、届くまで待って読む
+    /// メッセージか制御フレームを1つ読む
+    /// firstはフレームの1byte目
     pub(super) async fn recv<R: Read>(
         &mut self,
+        first: u8,
         io: &mut R,
         buf: &mut [u8],
     ) -> Result<Incoming, Error<R::Error>> {
-        loop {
-            let header = FrameHeader::recv(&mut *io).await?;
+        let header = recv_header(first, io).await?;
 
-            // サーバーからのフレームはマスクされないので
-            if header.mask_key.is_some() {
-                return Err(Error::Invalid);
+        // サーバーからのフレームはマスクされないので
+        if header.mask_key.is_some() {
+            return Err(Error::Invalid);
+        }
+
+        match header.frame_type {
+            FrameType::Ping => {
+                let mut payload = [0; MAX_CONTROL_LEN];
+                let len = recv_control(&header, io, &mut payload).await?;
+
+                return Ok(Incoming::Ping { payload, len });
             }
 
-            match header.frame_type {
-                FrameType::Ping => {
-                    let mut payload = [0; MAX_CONTROL_LEN];
-                    let len = recv_control(&header, io, &mut payload).await?;
+            FrameType::Pong => {
+                recv_control(&header, io, &mut [0; MAX_CONTROL_LEN]).await?;
 
-                    return Ok(Incoming::Ping { payload, len });
-                }
-
-                FrameType::Pong => {
-                    recv_control(&header, io, &mut [0; MAX_CONTROL_LEN]).await?;
-
-                    return Ok(Incoming::Pong);
-                }
-
-                FrameType::Close => {
-                    recv_control(&header, io, &mut [0; MAX_CONTROL_LEN]).await?;
-
-                    return Ok(Incoming::Close);
-                }
-
-                // メッセージの始まり
-                FrameType::Text(_) | FrameType::Binary(_) => {
-                    // 前のメッセージが終わってないならInvalid
-                    if self.state != State::Idle {
-                        return Err(Error::Invalid);
-                    }
-                    self.state = State::Filling(0);
-                }
-
-                // メッセージの続き
-                FrameType::Continue(_) => {
-                    // まだ始まってないならInvalid
-                    if self.state == State::Idle {
-                        return Err(Error::Invalid);
-                    }
-                }
+                return Ok(Incoming::Pong);
             }
 
-            self.recv_data(&header, io, buf).await?;
+            FrameType::Close => {
+                recv_control(&header, io, &mut [0; MAX_CONTROL_LEN]).await?;
 
-            if header.frame_type.is_final() {
-                match core::mem::take(&mut self.state) {
-                    State::Filling(len) => return Ok(Incoming::Message(len)),
-                    State::Discarding => return Ok(Incoming::TooLarge),
-                    State::Idle => {}
+                return Ok(Incoming::Close);
+            }
+
+            // メッセージの始まり
+            FrameType::Text(_) | FrameType::Binary(_) => {
+                // 前のメッセージが終わってないならInvalid
+                if self.state != State::Idle {
+                    return Err(Error::Invalid);
+                }
+                self.state = State::Filling(0);
+            }
+
+            // メッセージの続き
+            FrameType::Continue(_) => {
+                // まだ始まってないならInvalid
+                if self.state == State::Idle {
+                    return Err(Error::Invalid);
                 }
             }
         }
+
+        self.recv_data(&header, io, buf).await?;
+
+        if header.frame_type.is_final() {
+            match core::mem::take(&mut self.state) {
+                State::Filling(len) => return Ok(Incoming::Message(len)),
+                State::Discarding => return Ok(Incoming::TooLarge),
+                State::Idle => {}
+            }
+        }
+
+        Ok(Incoming::Fragment)
     }
 
     /// データフレームのpayloadをbufの続きにいれる
@@ -126,6 +131,38 @@ impl Receiver {
         }
 
         skip(io, header.payload_len).await
+    }
+}
+
+///　次のフレームの1byte目を読む
+/// 接続が継続されているか確認するために使う
+pub(super) async fn recv_first_byte<R: Read>(io: &mut R) -> Result<u8, Error<R::Error>> {
+    let mut byte = [0u8; 1];
+
+    match io.read(&mut byte).await.map_err(Error::Io)? {
+        // 相手が閉じている
+        0 => Err(Error::Invalid),
+        _ => Ok(byte[0]),
+    }
+}
+
+/// headerを読む
+/// 1byte目はrecv_first_byteで読み済み
+async fn recv_header<R: Read>(first: u8, io: &mut R) -> Result<FrameHeader, Error<R::Error>> {
+    let mut header_buf = [0; FrameHeader::MAX_LEN];
+    header_buf[0] = first;
+    let mut read = 1;
+    let mut need = FrameHeader::MIN_LEN;
+
+    loop {
+        io.read_exact(&mut header_buf[read..need]).await?;
+        read = need;
+
+        match FrameHeader::deserialize(&header_buf[..read]) {
+            Ok((header, _)) => return Ok(header),
+            Err(Error::Incomplete(more)) => need += more,
+            Err(e) => return Err(e.recast()),
+        }
     }
 }
 
@@ -175,9 +212,15 @@ mod tests {
     use super::*;
     use crate::ws::test_util::MockIo;
 
-    /// メッセージか制御フレームを 1 つ受け取る
+    /// メッセージか制御フレームを 1 つ受け取る（断片は続けて読む）
     fn next(receiver: &mut Receiver, io: &mut MockIo, buf: &mut [u8]) -> Incoming {
-        ready(receiver.recv(io, buf)).unwrap()
+        loop {
+            let first = ready(recv_first_byte(io)).unwrap();
+            match ready(receiver.recv(first, io, buf)).unwrap() {
+                Incoming::Fragment => {}
+                other => return other,
+            }
+        }
     }
 
     /// 断片が buf の先頭から順に並ぶこと

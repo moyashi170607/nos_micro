@@ -2,19 +2,23 @@
 
 use edge_http::ws::NONCE_LEN;
 use edge_ws::FrameType;
+use embassy_time::{Duration, with_timeout};
 use embedded_io_async::{Read, Write};
 use rand_core::CryptoRngCore;
 
 use crate::ws::{
-    frame::{Incoming, Receiver},
+    frame::{Incoming, Receiver, recv_first_byte},
     handshake::{HandshakeError, handshake},
 };
 
 mod frame;
 pub mod handshake;
 
-#[cfg(test)]
-mod test_util;
+/// これだけ何も届かなければ ping を送る
+/// 送ってからまた同じだけ何も届かなければ、接続が死んだとみなす
+const PING_INTERVAL: Duration = Duration::from_secs(30);
+/// フレームが届き始めてから、届き終わるまでの上限
+const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 pub enum WsError<E> {
@@ -22,6 +26,9 @@ pub enum WsError<E> {
     Handshake(HandshakeError<E>),
     /// 送受信に関する失敗、もしくはフレームの形式の誤り
     Frame(edge_ws::Error<E>),
+    /// pingの返信がこない
+    /// フレームが途中で止まった
+    Timeout,
     /// 相手がCloseを送ってきた
     Close,
 }
@@ -44,6 +51,8 @@ pub struct WsConnection<S, R> {
     /// nonceとフレームごとのマスク鍵用
     rng: R,
     receiver: Receiver,
+    /// pingを送ってから何も届いていない
+    ping_sent: bool,
 }
 
 impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
@@ -63,6 +72,7 @@ impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
             io,
             rng,
             receiver: Receiver::default(),
+            ping_sent: false,
         })
     }
 
@@ -78,12 +88,35 @@ impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
     /// - 途中で Futureを捨てたら、この接続はもう使わないこと（読みかけのフレームが失われる）
     pub async fn recv<'b>(&mut self, buf: &'b mut [u8]) -> Result<&'b [u8], WsError<S::Error>> {
         loop {
-            match self.receiver.recv(&mut self.io, buf).await? {
+            let first = match with_timeout(PING_INTERVAL, recv_first_byte(&mut self.io)).await {
+                // 1バイト届いた
+                Ok(Ok(byte)) => byte,
+                // 読み込みに失敗した（通信エラー・相手が閉じた）
+                Ok(Err(e)) => return Err(e.into()),
+                // 静かなまま PING_INTERVAL たった
+                Err(_) => {
+                    if self.ping_sent {
+                        return Err(WsError::Timeout);
+                    }
+                    self.send_frame(FrameType::Ping, &[]).await?;
+                    self.ping_sent = true;
+                    continue;
+                }
+            };
+
+            self.ping_sent = false;
+
+            let incoming =
+                with_timeout(FRAME_TIMEOUT, self.receiver.recv(first, &mut self.io, buf))
+                    .await
+                    .map_err(|_| WsError::Timeout)??;
+
+            match incoming {
                 Incoming::Message(len) => return Ok(&buf[..len]),
                 Incoming::Ping { payload, len } => {
                     self.send_frame(FrameType::Pong, &payload[..len]).await?;
                 }
-                Incoming::Pong | Incoming::TooLarge => {}
+                Incoming::Pong | Incoming::TooLarge | Incoming::Fragment => {}
                 Incoming::Close => {
                     // どのみち閉じるので、応答の結果に関係なく進める
                     let _ = self.send_frame(FrameType::Close, &[]).await;
@@ -106,6 +139,9 @@ impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
     }
 }
 
+#[cfg(test)]
+mod test_util;
+
 /// WsConnection のテスト
 #[cfg(test)]
 mod tests {
@@ -113,11 +149,28 @@ mod tests {
         MAX_BASE64_KEY_LEN, MAX_BASE64_KEY_RESPONSE_LEN, upgrade_request_headers,
         upgrade_response_headers,
     };
-    use mock::{future::ready, rng::CounterRng};
+    use embassy_time::MockDriver;
+    use mock::{
+        future::{Stepper, ready},
+        rng::CounterRng,
+    };
     use rand_core::RngCore;
 
     use super::test_util::{MockIo, client_frames};
     use super::*;
+    use crate::test_util::mock_time;
+
+    fn advance(d: Duration) {
+        MockDriver::get().advance(d);
+    }
+
+    /// 送ったフレームのうち ping の数
+    fn pings(tx: &[u8]) -> usize {
+        client_frames(tx)
+            .iter()
+            .filter(|(header, _)| header.frame_type == FrameType::Ping)
+            .count()
+    }
 
     /// ハンドシェイクを済ませた状態の接続
     fn connected(io: MockIo) -> WsConnection<MockIo, CounterRng> {
@@ -125,6 +178,7 @@ mod tests {
             io,
             rng: CounterRng::default(),
             receiver: Receiver::default(),
+            ping_sent: false,
         }
     }
 
@@ -187,5 +241,111 @@ mod tests {
 
         let mut buf = [0; 16];
         assert_eq!(ready(conn.recv(&mut buf)).unwrap(), b"hello");
+    }
+
+    /// 相手が閉じたら（read が 0 を返したら）Err
+    #[test]
+    fn closed_connection_is_error() {
+        let mut conn = connected(MockIo::default());
+
+        let mut buf = [0; 16];
+        assert!(matches!(
+            ready(conn.recv(&mut buf)),
+            Err(WsError::Frame(edge_ws::Error::Invalid))
+        ));
+    }
+
+    /// 何も届かなければ ping を 1 回送り、それにも返事がなければ Timeout
+    #[test]
+    fn quiet_connection_times_out_after_ping() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.push_quiet();
+        io.push_quiet();
+        let mut conn = connected(io);
+
+        let mut buf = [0; 16];
+        let mut recv = Stepper::new(conn.recv(&mut buf));
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        // ping を送って、また待つ
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        assert!(matches!(recv.step(), Some(Err(WsError::Timeout))));
+        drop(recv);
+
+        let sent = client_frames(&conn.io.tx);
+        assert_eq!(sent.len(), 1);
+        let (header, payload) = &sent[0];
+        assert_eq!(header.frame_type, FrameType::Ping);
+        assert!(header.mask_key.is_some());
+        assert!(payload.is_empty());
+    }
+
+    /// ping の後に何か届けば生きているとみなし、次に静かになったらまた ping から始めること
+    #[test]
+    fn reply_after_ping_resets_timeout() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.push_quiet();
+        io.push_frame(FrameType::Pong, b"");
+        io.push_quiet();
+        io.push_quiet();
+        let mut conn = connected(io);
+
+        let mut buf = [0; 16];
+        let mut recv = Stepper::new(conn.recv(&mut buf));
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        // ping → pong が届く → また静か
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        // ping_sent が戻っていれば、ここでは Timeout にならず 2 回目の ping を送る
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        assert!(matches!(recv.step(), Some(Err(WsError::Timeout))));
+        drop(recv);
+
+        assert_eq!(pings(&conn.io.tx), 2);
+    }
+
+    /// 分割メッセージの断片の間で静かになっても ping を送り、メッセージは途切れずにつながること
+    #[test]
+    fn quiet_between_fragments() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.push_frame(FrameType::Text(true), b"ab");
+        io.push_quiet();
+        io.push_frame(FrameType::Continue(true), b"cd");
+        let mut conn = connected(io);
+
+        let mut buf = [0; 16];
+        let mut recv = Stepper::new(conn.recv(&mut buf));
+        assert!(recv.step().is_none());
+        advance(PING_INTERVAL);
+        assert_eq!(recv.step().unwrap().unwrap(), b"abcd");
+        drop(recv);
+
+        assert_eq!(pings(&conn.io.tx), 1);
+    }
+
+    /// フレームが途中で止まったら、ping は送らずに Timeout
+    #[test]
+    fn stalled_frame_times_out() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        // FIN + Text の 1 バイト目だけ届いて止まる
+        io.push_bytes(&[0x81]);
+        io.push_quiet();
+        let mut conn = connected(io);
+
+        let mut buf = [0; 16];
+        let mut recv = Stepper::new(conn.recv(&mut buf));
+        assert!(recv.step().is_none());
+        advance(FRAME_TIMEOUT);
+        assert!(matches!(recv.step(), Some(Err(WsError::Timeout))));
+        drop(recv);
+
+        assert!(conn.io.tx.is_empty());
     }
 }
