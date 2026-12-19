@@ -1,3 +1,5 @@
+//! 自身でインターネットから時計を取得するマイコン向け
+
 use core::net::{IpAddr, SocketAddr};
 
 use embassy_net::{

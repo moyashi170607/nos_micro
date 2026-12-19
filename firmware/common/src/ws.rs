@@ -1,3 +1,5 @@
+//! 自身でrelayサーバーと通信するマイコン向け
+
 use edge_http::ws::NONCE_LEN;
 use edge_ws::FrameType;
 use embedded_io_async::{Read, Write};
