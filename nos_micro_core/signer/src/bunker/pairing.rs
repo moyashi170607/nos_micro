@@ -5,8 +5,7 @@ use core::fmt::Write;
 use nostr::key::PublicKey;
 use nostr::types::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-
-use crate::RngGenerator;
+use rand_core::CryptoRngCore;
 
 /// RFC 3986 の unreserved（英数字と - _ . ~）以外をエンコードする
 const QUERY: &AsciiSet = &NON_ALPHANUMERIC
@@ -28,9 +27,9 @@ struct Secret {
 pub(super) struct Pairing(Option<Secret>);
 
 impl Pairing {
-    pub(super) fn issue<R: RngGenerator>(&mut self, rng: &mut R, now: Timestamp) -> &str {
+    pub(super) fn issue<R: CryptoRngCore>(&mut self, rng: &mut R, now: Timestamp) -> &str {
         let mut bytes = [0u8; 16];
-        rng.fill(&mut bytes);
+        rng.fill_bytes(&mut bytes);
 
         let mut value = String::with_capacity(32);
         for b in bytes {

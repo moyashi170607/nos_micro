@@ -2,6 +2,8 @@
 
 pub mod clock;
 pub mod ntp;
+pub mod rng;
+pub mod ws;
 
 #[cfg(test)]
 mod test_util;

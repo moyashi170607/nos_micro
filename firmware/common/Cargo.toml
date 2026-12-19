@@ -5,16 +5,29 @@ edition.workspace = true
 
 [dependencies]
 app = { path = "../../nos_micro_core/app" }
+relay = { path = "../../nos_micro_core/relay" }
 nostr.workspace = true
 embedded-hal.workspace = true
 
-embassy-net = { workspace = true, features = ["proto-ipv4", "udp", "dns"] }
+embassy-net = { workspace = true, features = [
+    "proto-ipv4",
+    "udp",
+    "dns",
+    "tcp",
+] }
 embassy-time.workspace = true
 embassy-sync.workspace = true
 
 sntpc.workspace = true
 sntpc-net-embassy.workspace = true
 sntpc-time-embassy.workspace = true
+
+edge-ws.workspace = true
+embedded-tls.workspace = true
+embedded-io-async.workspace = true
+edge-http.workspace = true
+rand_core.workspace = true
+rand_chacha.workspace = true
 
 [dev-dependencies]
 # ホストには時計のドライバがないので、テストでは MockDriver を使う
@@ -24,3 +37,5 @@ embassy-time = { workspace = true, features = [
     "generic-queue-8",
 ] }
 critical-section.workspace = true
+universal-time.workspace = true
+mock = { path = "../../nos_micro_core/mock" }

@@ -10,6 +10,7 @@ relay = { path = "../relay" }
 nostr.workspace = true
 embedded-storage.workspace = true
 embedded-hal-async.workspace = true
+rand_core.workspace = true
 futures-util = { version = "0.3", default-features = false, features = [
     "alloc",
 ] }

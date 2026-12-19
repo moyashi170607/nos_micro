@@ -8,11 +8,11 @@ use futures_util::future::join_all;
 use nostr::event::Event;
 
 use nostr::types::Timestamp;
+use rand_core::CryptoRngCore;
 use relay::connector::{Connection, InternetConnector};
 use relay::message::{ClosedReason, RelayMessage};
 use relay::server::WsServer;
 use relay::subscription::{self, Subscription};
-use signer::RngGenerator;
 use signer::bunker::Bunker;
 use storage::{SessionRecord, Store};
 
@@ -59,7 +59,7 @@ pub struct App<F: NorFlash, R> {
     relay_limit: RelayLimit,
 }
 
-impl<F: NorFlash, R: RngGenerator> App<F, R> {
+impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
     pub fn new(
         bunker: Bunker,
         store: Store<F>,

@@ -6,8 +6,9 @@ use nostr::event::{Event, Kind};
 use nostr::key::PublicKey;
 use nostr::nips::nip44::v2::ConversationKey;
 use nostr::types::Timestamp;
+use rand_core::CryptoRngCore;
 
-use crate::RngGenerator;
+use crate::byte32;
 use crate::bunker::message::{RawRequest, Request, Response};
 use crate::bunker::pairing::Pairing;
 use crate::bunker::seen::Seen;
@@ -73,7 +74,7 @@ impl Bunker {
     }
 
     /// secretを新たに発行する
-    pub fn issue_secret<R: RngGenerator>(&mut self, rng: &mut R, now: Timestamp) -> &str {
+    pub fn issue_secret<R: CryptoRngCore>(&mut self, rng: &mut R, now: Timestamp) -> &str {
         self.pairing.issue(rng, now)
     }
 
@@ -136,7 +137,7 @@ impl Bunker {
         });
     }
 
-    pub fn handle<R: RngGenerator>(
+    pub fn handle<R: CryptoRngCore>(
         &mut self,
         event: &Event,
         now: Timestamp,
@@ -196,14 +197,14 @@ impl Bunker {
 
         let content = self
             .signer
-            .transport_encrypt(&conv_key, &json, rng.byte32())?;
+            .transport_encrypt(&conv_key, &json, byte32(rng))?;
 
         self.signer
-            .sign_response(&client, content, now, &rng.byte32())
+            .sign_response(&client, content, now, &byte32(rng))
     }
 
     /// 権限を確認し、要求された処理を実行する
-    fn dispatch<R: RngGenerator>(
+    fn dispatch<R: CryptoRngCore>(
         &mut self,
         client: PublicKey,
         conv_key: ConversationKey,
@@ -226,13 +227,13 @@ impl Bunker {
                 permissions,
             } => self.connect(client, conv_key, signer_pubkey, secret, permissions, now),
             Request::SignEvent(unsigned) => {
-                let event = self.signer.sign(unsigned, &rng.byte32())?;
+                let event = self.signer.sign(unsigned, &byte32(rng))?;
                 Ok(event.try_as_json()?)
             }
             Request::Ping => Ok("pong".into()),
             Request::GetPublicKey => Ok(self.signer.user_pubkey().to_hex()),
             Request::Nip44Encrypt { peer, text } => {
-                self.signer.nip44_encrypt(&peer, &text, rng.byte32())
+                self.signer.nip44_encrypt(&peer, &text, byte32(rng))
             }
             Request::Nip44Decrypt { peer, payload } => self.signer.nip44_decrypt(&peer, &payload),
             Request::SwitchRelays => {
