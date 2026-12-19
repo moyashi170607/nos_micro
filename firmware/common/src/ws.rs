@@ -14,6 +14,9 @@ use crate::ws::{
 mod frame;
 pub mod handshake;
 
+/// ハンドシェイク（要求を送り、101 応答を受け取る）を終えるまでの上限
+/// 要求の flush も応答待ちも、相手が死んでいると戻らない
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// これだけ何も届かなければ ping を送る
 /// 送ってからまた同じだけ何も届かなければ、接続が死んだとみなす
 const PING_INTERVAL: Duration = Duration::from_secs(30);
@@ -29,8 +32,11 @@ pub enum WsError<E> {
     Handshake(HandshakeError<E>),
     /// 送受信に関する失敗、もしくはフレームの形式の誤り
     Frame(edge_ws::Error<E>),
-    /// pingの返信がこない
-    /// フレームが途中で止まった
+    /// 決めた時間内に終わらなかった
+    /// - ハンドシェイクが終わらない
+    /// - pingの返信がこない
+    /// - フレームが途中で止まった
+    /// - 送り終わらない（相手の ACK が来ない）
     Timeout,
     /// 相手がCloseを送ってきた
     Close,
@@ -59,6 +65,8 @@ pub struct WsConnection<S, R> {
 }
 
 impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
+    /// io の上で WebSocket のハンドシェイクをする
+    /// HANDSHAKE_TIMEOUT までに終わらなければ Err(Timeout)
     pub async fn open(
         mut io: S,
         mut rng: R,
@@ -69,7 +77,12 @@ impl<S: Read + Write, R: CryptoRngCore> WsConnection<S, R> {
         let mut nonce = [0u8; NONCE_LEN];
         rng.fill_bytes(&mut nonce);
 
-        handshake(&mut io, host, path, &nonce, scratch).await?;
+        with_timeout(
+            HANDSHAKE_TIMEOUT,
+            handshake(&mut io, host, path, &nonce, scratch),
+        )
+        .await
+        .map_err(|_| WsError::Timeout)??;
 
         Ok(Self {
             io,
@@ -392,5 +405,39 @@ mod tests {
         drop(recv);
 
         assert_eq!(pings(&conn.io.tx), 1);
+    }
+
+    /// open を始め、HANDSHAKE_TIMEOUT たつと Timeout で終わること
+    #[track_caller]
+    fn assert_open_times_out(io: MockIo) {
+        let mut scratch = [0; 512];
+        let mut open = Stepper::new(WsConnection::open(
+            io,
+            CounterRng::default(),
+            "relay.example",
+            "/",
+            &mut scratch,
+        ));
+        assert!(open.step().is_none());
+        advance(HANDSHAKE_TIMEOUT);
+        assert!(matches!(open.step(), Some(Err(WsError::Timeout))));
+    }
+
+    /// 101 応答が届かなければ、HANDSHAKE_TIMEOUT で Timeout
+    #[test]
+    fn handshake_times_out_without_response() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.push_quiet();
+        assert_open_times_out(io);
+    }
+
+    /// 相手が ACK を返さず要求を送り終われなくても、HANDSHAKE_TIMEOUT で Timeout
+    #[test]
+    fn handshake_times_out_without_ack() {
+        let _t = mock_time();
+        let mut io = MockIo::default();
+        io.stop_acking();
+        assert_open_times_out(io);
     }
 }
