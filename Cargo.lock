@@ -640,6 +640,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-io-async",
  "embedded-tls",
+ "mock",
  "nostr",
  "rand_chacha",
  "rand_core 0.6.4",
@@ -647,6 +648,7 @@ dependencies = [
  "sntpc",
  "sntpc-net-embassy",
  "sntpc-time-embassy",
+ "universal-time",
 ]
 
 [[package]]

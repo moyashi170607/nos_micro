@@ -165,3 +165,85 @@ pub(super) async fn send<W: Write>(
 
     io.flush().await.map_err(Error::Io)
 }
+
+/// Receiver のテスト
+/// 届くフレームを MockIo に積み、組み立てた結果を見る
+#[cfg(test)]
+mod tests {
+    use mock::future::ready;
+
+    use super::*;
+    use crate::ws::test_util::MockIo;
+
+    /// メッセージか制御フレームを 1 つ受け取る
+    fn next(receiver: &mut Receiver, io: &mut MockIo, buf: &mut [u8]) -> Incoming {
+        ready(receiver.recv(io, buf)).unwrap()
+    }
+
+    /// 断片が buf の先頭から順に並ぶこと
+    #[test]
+    fn fragments_are_joined() {
+        let mut io = MockIo::default();
+        io.push_frame(FrameType::Text(true), b"ab");
+        io.push_frame(FrameType::Continue(false), b"cd");
+        io.push_frame(FrameType::Continue(true), b"ef");
+
+        let mut buf = [0; 16];
+        assert_eq!(
+            next(&mut Receiver::default(), &mut io, &mut buf),
+            Incoming::Message(6)
+        );
+        assert_eq!(&buf[..6], b"abcdef");
+    }
+
+    /// 2 つ目以降の断片でも、残り容量ちょうどなら入り、1 バイト超えると TooLarge になること
+    #[test]
+    fn fragment_fits_up_to_remaining_capacity() {
+        let mut io = MockIo::default();
+        // 3 + 5 = 8: ちょうど入る
+        io.push_frame(FrameType::Text(true), b"abc");
+        io.push_frame(FrameType::Continue(true), b"defgh");
+        // 3 + 6 = 9: 1 バイト超える
+        io.push_frame(FrameType::Text(true), b"abc");
+        io.push_frame(FrameType::Continue(true), b"defghi");
+
+        let mut receiver = Receiver::default();
+        let mut buf = [0; 8];
+        assert_eq!(next(&mut receiver, &mut io, &mut buf), Incoming::Message(8));
+        assert_eq!(&buf, b"abcdefgh");
+        assert_eq!(next(&mut receiver, &mut io, &mut buf), Incoming::TooLarge);
+    }
+
+    /// 途中の断片から入らなくなったら、残りの断片も入れずに読み捨て、TooLarge を返すこと
+    #[test]
+    fn rest_of_message_is_discarded() {
+        let mut io = MockIo::default();
+        io.push_frame(FrameType::Text(true), b"abc");
+        // ここで入らなくなる
+        io.push_frame(FrameType::Continue(false), b"defghi");
+        // 単独なら入る大きさでも捨てる
+        io.push_frame(FrameType::Continue(true), b"x");
+
+        let mut buf = [0; 8];
+        assert_eq!(
+            next(&mut Receiver::default(), &mut io, &mut buf),
+            Incoming::TooLarge
+        );
+        assert!(io.is_drained());
+    }
+
+    /// TooLarge の後、次のメッセージを受け取れること
+    /// 読み捨てる長さは 64 の倍数にせず、skip の端数も確かめる
+    #[test]
+    fn next_message_after_too_large() {
+        let mut io = MockIo::default();
+        io.push_frame(FrameType::Text(false), &[b'x'; 1000]);
+        io.push_frame(FrameType::Text(false), b"ok");
+
+        let mut receiver = Receiver::default();
+        let mut buf = [0; 8];
+        assert_eq!(next(&mut receiver, &mut io, &mut buf), Incoming::TooLarge);
+        assert_eq!(next(&mut receiver, &mut io, &mut buf), Incoming::Message(2));
+        assert_eq!(&buf[..2], b"ok");
+    }
+}

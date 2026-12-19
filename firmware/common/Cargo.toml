@@ -37,3 +37,5 @@ embassy-time = { workspace = true, features = [
     "generic-queue-8",
 ] }
 critical-section.workspace = true
+universal-time.workspace = true
+mock = { path = "../../nos_micro_core/mock" }
