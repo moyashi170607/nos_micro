@@ -16,8 +16,8 @@ use rand_chacha::ChaCha20Rng;
 use relay::connector::{Connection, InternetConnector};
 use relay::server::WsServer;
 
-use crate::rng::RngSource;
 use crate::ws::{WsConnection, WsError};
+use crate::{rng::RngSource, ws};
 
 mod transport;
 pub use transport::{Transport, TransportError};
@@ -28,7 +28,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 暗号化された TLS レコード1つの最大の大きさ
 /// これより小さいと、大きいレコードを送ってくるサーバーと話せない
-pub　const TLS_RECORD_MAX: usize = 16640;
+pub const TLS_RECORD_MAX: usize = 16640;
 
 /// embedded-tls がレコードごとに使う分
 const TLS_RECORD_OVERHEAD: usize = embedded_tls::TLS_RECORD_OVERHEAD;
@@ -219,7 +219,7 @@ impl<'d> InternetConnector for EmbassyConnector<'d> {
             .await
             .map_err(|_| NetError::Timeout)??;
 
-        let mut scratch = [0u8; WS_HEADER_LEN];
+        let mut scratch = vec![0u8; ws::HANDSHAKE_BUF_LEN];
 
         let ws = WsConnection::open(
             transport,
