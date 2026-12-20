@@ -16,8 +16,8 @@ use rand_chacha::ChaCha20Rng;
 use relay::connector::{Connection, InternetConnector};
 use relay::server::WsServer;
 
-use crate::ws::{WsConnection, WsError};
-use crate::{rng::RngSource, ws};
+use crate::rng::RngSource;
+use crate::ws::{self, WsConnection, WsError};
 
 mod transport;
 pub use transport::{Transport, TransportError};
@@ -32,9 +32,6 @@ pub const TLS_RECORD_MAX: usize = 16640;
 
 /// embedded-tls がレコードごとに使う分
 const TLS_RECORD_OVERHEAD: usize = embedded_tls::TLS_RECORD_OVERHEAD;
-
-/// 101 応答のヘッダーを読む領域
-const WS_HEADER_LEN: usize = 2048;
 
 /// バッファの大きさを決めるstruct
 /// ボード側で設定されることを想定
