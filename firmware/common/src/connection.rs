@@ -28,7 +28,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 暗号化された TLS レコード1つの最大の大きさ
 /// これより小さいと、大きいレコードを送ってくるサーバーと話せない
-const TLS_RECORD_MAX: usize = 16640;
+pub　const TLS_RECORD_MAX: usize = 16640;
 
 /// embedded-tls がレコードごとに使う分
 const TLS_RECORD_OVERHEAD: usize = embedded_tls::TLS_RECORD_OVERHEAD;
