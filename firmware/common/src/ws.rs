@@ -26,6 +26,10 @@ const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 /// embassy-net の flush は相手の ACK を待つので、相手が死んでいると戻らない
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Handshakeに使うbufferの大きさ
+/// 101 応答の1行目とヘッダーがすべて入ること
+pub const HANDSHAKE_BUF_LEN: usize = 2048;
+
 #[derive(Debug)]
 pub enum WsError<E> {
     ///　ハンドシェイク関連
