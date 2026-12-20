@@ -7,8 +7,11 @@ pub trait InternetConnector {
     type Error: core::fmt::Debug;
 
     /// 接続1本ぶんの作業領域（TCP・TLS のバッファなど）
-    /// 呼び出し側が接続ごとに1つ用意し、再接続では使い回す
-    type Buffers: Default;
+    /// 呼び出し側が接続ごとに new_buffers で1つ用意し、再接続では使い回す
+    type Buffers;
+
+    /// 接続1本ぶんの Buffers を作る
+    fn new_buffers(&self) -> Self::Buffers;
 
     /// connect が返す接続。connector と Buffers を借りる
     type Connection<'a>: Connection<Error = Self::Error>

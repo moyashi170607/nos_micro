@@ -183,6 +183,10 @@ impl InternetConnector for MockRelays {
     type Buffers = MockBuffers;
     type Connection<'a> = MockConnection<'a>;
 
+    fn new_buffers(&self) -> MockBuffers {
+        MockBuffers
+    }
+
     async fn connect<'a>(
         &'a self,
         server: WsServer<'_>,

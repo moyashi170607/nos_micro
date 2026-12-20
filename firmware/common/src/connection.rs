@@ -26,15 +26,50 @@ pub use transport::{Transport, TransportError};
 /// WebSocket のハンドシェイクは ws 側の HANDSHAKE_TIMEOUT で別に切る
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-const TCP_RX_LEN: usize = 4096;
-const TCP_TX_LEN: usize = 4096;
 /// 暗号化された TLS レコード1つの最大の大きさ
 /// これより小さいと、大きいレコードを送ってくるサーバーと話せない
-const TLS_READ_LEN: usize = 16640;
-/// 送るメッセージは、この大きさごとのレコードに分けて送られる
-const TLS_WRITE_LEN: usize = 4096;
+const TLS_RECORD_MAX: usize = 16640;
+
+/// embedded-tls がレコードごとに使う分
+const TLS_RECORD_OVERHEAD: usize = embedded_tls::TLS_RECORD_OVERHEAD;
+
 /// 101 応答のヘッダーを読む領域
 const WS_HEADER_LEN: usize = 2048;
+
+/// バッファの大きさを決めるstruct
+/// ボード側で設定されることを想定
+#[derive(Debug, Clone, Copy)]
+pub struct BufferSizes {
+    /// TCP の受信ウィンドウ
+    /// 最大セグメントサイズ(1460)以上にすること
+    pub tcp_rx: usize,
+    /// ACKを待つ送信データ
+    /// tls_write以上にすること
+    pub tcp_tx: usize,
+    /// 受け取る TLS レコード1つの大きさ
+    /// TLS_RECORD_MAX 未満にすると、次のときに失敗する
+    /// - 証明書チェーンを含むハンドシェイクのレコードが入らない
+    /// - つないだ後にこれより大きいレコードが届く
+    pub tls_read: usize,
+    /// 送るTLSレコードの1つの大きさ
+    /// TLS_RECORD_OVERHEAD(128)より大きくすること
+    pub tls_write: usize,
+}
+
+impl BufferSizes {
+    pub const DEFAULT: Self = Self {
+        tcp_rx: 2048,
+        tcp_tx: 2048,
+        tls_read: TLS_RECORD_MAX,
+        tls_write: 2048,
+    };
+}
+
+impl Default for BufferSizes {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
 
 #[derive(Debug)]
 pub enum NetError {
@@ -61,13 +96,13 @@ pub struct ConnectionBuffers {
     tls_write: Box<[u8]>,
 }
 
-impl Default for ConnectionBuffers {
-    fn default() -> Self {
+impl ConnectionBuffers {
+    fn new(size: BufferSizes) -> Self {
         Self {
-            tcp_rx: zeroed(TCP_RX_LEN),
-            tcp_tx: zeroed(TCP_TX_LEN),
-            tls_read: zeroed(TLS_READ_LEN),
-            tls_write: zeroed(TLS_WRITE_LEN),
+            tcp_rx: zeroed(size.tcp_rx),
+            tcp_tx: zeroed(size.tcp_tx),
+            tls_read: zeroed(size.tls_read),
+            tls_write: zeroed(size.tls_write),
         }
     }
 }
@@ -99,11 +134,16 @@ pub struct EmbassyConnector<'d> {
     stack: Stack<'d>,
     /// 接続ごとに乱数器を作る
     rng: &'d RngSource,
+    /// Bufferの大きさ
+    sizes: BufferSizes,
 }
 
 impl<'d> EmbassyConnector<'d> {
-    pub fn new(stack: Stack<'d>, rng: &'d RngSource) -> Self {
-        Self { stack, rng }
+    pub fn new(stack: Stack<'d>, rng: &'d RngSource, sizes: BufferSizes) -> Self {
+        assert!(sizes.tcp_rx > 0 && sizes.tcp_tx > 0);
+        assert!(sizes.tls_read > TLS_RECORD_OVERHEAD);
+        assert!(sizes.tls_write > TLS_RECORD_OVERHEAD);
+        Self { stack, rng, sizes }
     }
 
     /// IPv4あどエスを1つ引く
@@ -162,6 +202,10 @@ impl<'d> InternetConnector for EmbassyConnector<'d> {
         = RelayConnection<'a>
     where
         Self: 'a;
+
+    fn new_buffers(&self) -> ConnectionBuffers {
+        ConnectionBuffers::new(self.sizes)
+    }
 
     async fn connect<'a>(
         &'a self,
