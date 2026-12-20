@@ -41,10 +41,10 @@ const WS_HEADER_LEN: usize = 2048;
 #[derive(Debug, Clone, Copy)]
 pub struct BufferSizes {
     /// TCP の受信ウィンドウ
-    /// 最大セグメントサイズ(1460)以上にすること
+    /// 最大セグメントサイズ（1460）より小さいと遅くなる
     pub tcp_rx: usize,
     /// ACKを待つ送信データ
-    /// tls_write以上にすること
+    /// tls_write より小さいと、1レコード送るのに何度も ACK を待つ
     pub tcp_tx: usize,
     /// 受け取る TLS レコード1つの大きさ
     /// TLS_RECORD_MAX 未満にすると、次のときに失敗する
