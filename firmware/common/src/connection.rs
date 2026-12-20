@@ -35,3 +35,158 @@ const TLS_READ_LEN: usize = 16640;
 const TLS_WRITE_LEN: usize = 4096;
 /// 101 応答のヘッダーを読む領域
 const WS_HEADER_LEN: usize = 2048;
+
+#[derive(Debug)]
+pub enum NetError {
+    /// 名前の解決に失敗
+    Dns(dns::Error),
+    /// 名前解決の結果に、利用できるアドレスがなかった
+    NoAddress,
+    /// TCPの接続に失敗
+    Tcp(tcp::ConnectError),
+    /// TLSのハンドシェイクに失敗
+    Tls(TlsError),
+    /// CONNECT_TIMEOUTまでにTLSまで終わらなかった
+    Timeout,
+    /// WebSocketのハンドシェイク・送受信
+    Ws(WsError<TransportError>),
+}
+
+/// 接続1本のbuffer。再接続時も使い回す
+/// サイズが大きいのでヒープに取る
+pub struct ConnectionBuffers {
+    tcp_rx: Box<[u8]>,
+    tcp_tx: Box<[u8]>,
+    tls_read: Box<[u8]>,
+    tls_write: Box<[u8]>,
+}
+
+impl Default for ConnectionBuffers {
+    fn default() -> Self {
+        Self {
+            tcp_rx: zeroed(TCP_RX_LEN),
+            tcp_tx: zeroed(TCP_TX_LEN),
+            tls_read: zeroed(TLS_READ_LEN),
+            tls_write: zeroed(TLS_WRITE_LEN),
+        }
+    }
+}
+
+fn zeroed(len: usize) -> Box<[u8]> {
+    vec![0; len].into_boxed_slice()
+}
+
+/// リレーとの接続1本
+pub struct RelayConnection<'a> {
+    ws: WsConnection<Transport<'a>, ChaCha20Rng>,
+}
+
+impl Connection for RelayConnection<'_> {
+    type Error = NetError;
+
+    async fn receive<'a>(&mut self, buf: &'a mut [u8]) -> Result<&'a [u8], Self::Error> {
+        self.ws.recv(buf).await.map_err(NetError::Ws)
+    }
+
+    async fn send(&mut self, message: &[u8]) -> Result<(), Self::Error> {
+        self.ws.send(message).await.map_err(NetError::Ws)
+    }
+}
+
+/// embassy-net の Stack でリレーにつなぐ
+/// 本数の上限は StackResources のソケット数（DNS・NTP の分も足すこと）
+pub struct EmbassyConnector<'d> {
+    stack: Stack<'d>,
+    /// 接続ごとに乱数器を作る
+    rng: &'d RngSource,
+}
+
+impl<'d> EmbassyConnector<'d> {
+    pub fn new(stack: Stack<'d>, rng: &'d RngSource) -> Self {
+        Self { stack, rng }
+    }
+
+    /// IPv4あどエスを1つ引く
+    async fn resolve(&self, host: &str) -> Result<IpAddress, NetError> {
+        let addrs = self
+            .stack
+            .dns_query(host, DnsQueryType::A)
+            .await
+            .map_err(NetError::Dns)?;
+
+        addrs.first().copied().ok_or(NetError::NoAddress)
+    }
+
+    /// TCPでつなぎ、wss://ならTLSのハンドシェイクも行う
+    async fn open_transport<'a>(
+        &self,
+        server: WsServer<'_>,
+        buffers: &'a mut ConnectionBuffers,
+    ) -> Result<Transport<'a>, NetError>
+    where
+        'd: 'a,
+    {
+        let addr = self.resolve(server.host).await?;
+
+        let mut socket = TcpSocket::new(self.stack, &mut buffers.tcp_rx, &mut buffers.tcp_tx);
+        socket
+            .connect((addr, server.port))
+            .await
+            .map_err(NetError::Tcp)?;
+
+        if !server.tls {
+            return Ok(Transport::Plain(socket));
+        }
+
+        let mut tls = TlsConnection::new(socket, &mut buffers.tls_read, &mut buffers.tls_write);
+
+        let config = TlsConfig::new()
+            .enable_rsa_signatures()
+            .with_server_name(server.host);
+
+        // 証明書は検証しない
+        let provider = UnsecureProvider::new::<Aes128GcmSha256>(self.rng.derive());
+
+        tls.open(TlsContext::new(&config, provider))
+            .await
+            .map_err(NetError::Tls)?;
+
+        Ok(Transport::Tls(tls))
+    }
+}
+
+impl<'d> InternetConnector for EmbassyConnector<'d> {
+    type Error = NetError;
+    type Buffers = ConnectionBuffers;
+    type Connection<'a>
+        = RelayConnection<'a>
+    where
+        Self: 'a;
+
+    async fn connect<'a>(
+        &'a self,
+        server: WsServer<'_>,
+        buffers: &'a mut Self::Buffers,
+    ) -> Result<Self::Connection<'a>, Self::Error> {
+        // リンクが落ちている間は、ここで待つ
+        self.stack.wait_config_up().await;
+
+        let transport = with_timeout(CONNECT_TIMEOUT, self.open_transport(server, buffers))
+            .await
+            .map_err(|_| NetError::Timeout)??;
+
+        let mut scratch = [0u8; WS_HEADER_LEN];
+
+        let ws = WsConnection::open(
+            transport,
+            self.rng.derive(),
+            server.host,
+            server.path,
+            &mut scratch,
+        )
+        .await
+        .map_err(NetError::Ws)?;
+
+        Ok(RelayConnection { ws })
+    }
+}
