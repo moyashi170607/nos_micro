@@ -127,7 +127,7 @@ impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
             return;
         };
         let transport_pk = self.bunker.borrow().transport_pubkey();
-        let mut connector_buffers = I::Buffers::default();
+        let mut connector_buffers = connector.new_buffers();
         let mut relay_buffer = vec![0u8; self.relay_limit.recv_buf_len];
         let mut retry = Backoff::new();
 
