@@ -146,7 +146,7 @@ impl<'d> EmbassyConnector<'d> {
         Self { stack, rng, sizes }
     }
 
-    /// IPv4あどエスを1つ引く
+    /// IPv4アドレスを1つ引く
     async fn resolve(&self, host: &str) -> Result<IpAddress, NetError> {
         let addrs = self
             .stack
