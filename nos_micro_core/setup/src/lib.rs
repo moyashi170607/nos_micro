@@ -57,6 +57,8 @@ pub enum Request {
     ImportKey(#[serde(with = "nsec")] SecretKey),
     /// ペアリングを始め、bunker URIを受け取る
     StartPairing,
+    /// 再起動
+    Restart,
     /// 鍵・Wi-Fi設定・リレー・セッションを全て消す
     FactoryReset,
 }
