@@ -10,5 +10,9 @@ nostr.workspace = true
 # Zeroizing<String> をそのまま読み書きするため
 zeroize = { workspace = true, features = ["serde"] }
 
+# nsec をヒープに写さずに読むため
+# nostr が使っている版とそろえる
+bech32 = { version = "0.12", default-features = false }
+
 [dev-dependencies]
 universal-time.workspace = true

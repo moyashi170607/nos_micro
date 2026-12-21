@@ -1231,6 +1231,7 @@ dependencies = [
 name = "setup"
 version = "0.1.0"
 dependencies = [
+ "bech32",
  "nostr",
  "serde",
  "serde_json",
