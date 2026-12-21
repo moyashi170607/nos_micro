@@ -18,6 +18,10 @@ use zeroize::Zeroizing;
 
 mod nsec;
 
+/// ボードの USB の VID / PID。PC 側がポートを探すのに使う
+/// pid.codes のテスト用の番号なので、適切なものに変更すること
+pub const USB_ID: (u16, u16) = (0x1209, 0x0001);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
