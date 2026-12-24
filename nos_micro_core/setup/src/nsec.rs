@@ -49,3 +49,37 @@ fn decode(nsec: &str) -> Option<SecretKey> {
 
     SecretKey::from_slice(&key[..]).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use alloc::format;
+
+    use super::*;
+    use crate::Request;
+
+    const NPUB: Hrp = Hrp::parse_unchecked("npub");
+
+    /// bytes を bech32 にして、ImportKey の要求として読む
+    fn import(hrp: Hrp, bytes: &[u8]) -> Option<Request> {
+        let key = bech32::encode::<Bech32>(hrp, bytes).unwrap();
+        Request::parse(format!(r#"{{"import_key":"{key}"}}"#).as_bytes())
+    }
+
+    /// PC 側が書いた鍵を、マイコン側で読めること
+    #[test]
+    fn roundtrip() {
+        let want = Request::ImportKey(SecretKey::from_slice(&[7; 32]).unwrap());
+        assert_eq!(Request::parse(want.to_json().as_bytes()), Some(want));
+    }
+
+    /// nsec 以外と、32 バイトでないものは読まないこと
+    /// npub も 32 バイトなので、接頭辞を見ないと公開鍵を秘密鍵として取り込んでしまう
+    #[test]
+    fn rejects_other_prefix_and_length() {
+        assert!(import(HRP, &[7; 32]).is_some());
+
+        assert_eq!(import(NPUB, &[7; 32]), None);
+        assert_eq!(import(HRP, &[7; 31]), None);
+        assert_eq!(import(HRP, &[7; 33]), None);
+    }
+}

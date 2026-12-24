@@ -153,3 +153,64 @@ fn import_key<F: NorFlash, R: CryptoRngCore>(
         Err(ImportError::Storage(e)) => Err(error_code(e)),
     }
 }
+
+/// handle のテスト
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::ToString;
+
+    use crate::test_util::{CounterRng, Flash, layout, new_flash};
+
+    const URL: &str = "wss://relay.example.com";
+    const LIMIT: SetupLimit = SetupLimit {
+        wifi: true,
+        max_relays: 2,
+    };
+
+    /// SetRelays を送る
+    fn send_relays(f: &mut Flash, urls: &[&str]) -> Response {
+        let relays = urls.iter().map(|u| u.to_string()).collect();
+        handle(
+            &mut Store::new(f, layout()),
+            &mut CounterRng::default(),
+            LIMIT,
+            Request::SetRelays(relays),
+        )
+    }
+
+    /// Flash に保存されているリレー
+    fn saved_relays(f: &mut Flash) -> Vec<String> {
+        Store::new(f, layout())
+            .load_network()
+            .unwrap()
+            .bunker_relays
+    }
+
+    /// 不正な URL が1つでもあれば InvalidRelay を返し、前の設定を残すこと
+    #[test]
+    fn invalid_relay_keeps_saved_relays() {
+        let mut f = new_flash();
+        assert_eq!(send_relays(&mut f, &[URL]), Response::Success);
+
+        let r = send_relays(
+            &mut f,
+            &["wss://other.example.com", "https://relay.example.com"],
+        );
+        assert_eq!(r, Response::Error(ErrorCode::InvalidRelay));
+        assert_eq!(saved_relays(&mut f), [URL]);
+    }
+
+    /// 表記が違っても同じリレーなら、最初の1つにまとめること
+    /// 本数の上限は、まとめたあとの数で見る
+    #[test]
+    fn duplicate_relays_are_merged() {
+        // パスが違えば別のリレー
+        const OTHER_PATH: &str = "wss://relay.example.com/a";
+
+        let mut f = new_flash();
+        let r = send_relays(&mut f, &[URL, "wss://RELAY.example.com:443/", OTHER_PATH]);
+        assert_eq!(r, Response::Success);
+        assert_eq!(saved_relays(&mut f), [URL, OTHER_PATH]);
+    }
+}

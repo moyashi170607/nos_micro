@@ -24,7 +24,7 @@ impl<'a> WsServer<'a> {
         };
 
         let (host, port) = match authority.rsplit_once(':') {
-            Some((h, p)) => (h, p.parse::<u16>().ok()?),
+            Some((h, p)) => (h, parse_port(p)?),
             None => (authority, if tls { 443 } else { 80 }),
         };
 
@@ -50,6 +50,12 @@ impl<'a> WsServer<'a> {
             && self.port == other.port
             && self.path == other.path
     }
+}
+
+/// 0 と、数字以外を含むもの（"+443" など）は None
+fn parse_port(s: &str) -> Option<u16> {
+    let digits = s.bytes().all(|b| b.is_ascii_digit());
+    s.parse().ok().filter(|&p| digits && p != 0)
 }
 
 /// パスとクエリに使える文字だけか
@@ -91,20 +97,42 @@ mod tests {
                 "wss://relay.example.com/a:1?b=2",
                 ws(true, "relay.example.com", 443, "/a:1?b=2"),
             ),
+            // '%' の後ろが16進数2桁なら、そのまま残す
+            (
+                "wss://relay.example.com/a%2Fb",
+                ws(true, "relay.example.com", 443, "/a%2Fb"),
+            ),
         ];
         for (url, want) in cases {
             assert_eq!(WsServer::parse(url), Some(want), "{url}");
         }
     }
 
-    /// ホストがない・ホストに使えない文字があるなら None
+    /// 形式の違う URL なら None
     #[test]
-    fn rejects_bad_host() {
+    fn rejects_bad_url() {
         for url in [
+            // スキーム
+            "relay.example.com",
+            "https://relay.example.com",
+            // ホスト
             "wss:///nostr",
             "wss://user@relay.example.com",
             // 非 ASCII のホストは IDNA 変換が要るので受け付けない（ICU を入れない方針）
             "wss://リレー.example",
+            // ポート
+            "wss://relay.example.com:",
+            "wss://relay.example.com:65536",
+            "wss://relay.example.com:0",
+            "wss://relay.example.com:+443",
+            // パス
+            "wss://relay.example.com/a b",
+            "wss://relay.example.com/\r\nHost: a",
+            "wss://relay.example.com/#a",
+            // '%' の後ろが16進数2桁でない
+            "wss://relay.example.com/%",
+            "wss://relay.example.com/%2",
+            "wss://relay.example.com/%zz",
         ] {
             assert_eq!(WsServer::parse(url), None, "{url}");
         }

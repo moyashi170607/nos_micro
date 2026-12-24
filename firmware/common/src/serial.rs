@@ -111,3 +111,134 @@ where
     let sent = send(tx, &response).await;
     sent.err()
 }
+
+/// serve のテスト
+/// 届くバイト列を渡し、書かれた返答を見る
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    use alloc::string::{String, ToString};
+    use alloc::vec;
+
+    use embedded_io_async::ErrorType;
+    use mock::future::ready;
+
+    /// PC から届くもの。読み終えたら切断になる
+    /// ws の MockIo は最後に 0 を返し続けるので、serve が終わらない
+    struct MockRx<'a> {
+        bytes: &'a [u8],
+        /// 1回の read で届く長さの上限
+        step: usize,
+    }
+
+    impl ErrorType for MockRx<'_> {
+        type Error = ErrorKind;
+    }
+
+    impl Read for MockRx<'_> {
+        async fn read(&mut self, buf: &mut [u8]) -> Result<usize, ErrorKind> {
+            if self.bytes.is_empty() {
+                return Err(ErrorKind::NotConnected);
+            }
+            let n = self.bytes.len().min(self.step).min(buf.len());
+            let (head, rest) = self.bytes.split_at(n);
+            buf[..n].copy_from_slice(head);
+            self.bytes = rest;
+            Ok(n)
+        }
+    }
+
+    /// マイコンが書いたバイト列
+    struct MockTx(Vec<u8>);
+
+    impl ErrorType for MockTx {
+        type Error = ErrorKind;
+    }
+
+    impl Write for MockTx {
+        async fn write(&mut self, buf: &[u8]) -> Result<usize, ErrorKind> {
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        async fn flush(&mut self) -> Result<(), ErrorKind> {
+            Ok(())
+        }
+    }
+
+    /// SetRelays には受け取ったリレーをそのまま返し、ほかは Success を返す
+    fn echo(request: Request) -> Response {
+        match request {
+            Request::SetRelays(relays) => echoed(relays),
+            _ => Response::Success,
+        }
+    }
+
+    fn echoed(relays: Vec<String>) -> Response {
+        Response::Status {
+            wifi: false,
+            relays,
+            has_key: false,
+        }
+    }
+
+    /// bytes を step バイトずつ届け、切断されるまでの返答を順に返す
+    fn responses(bytes: &[u8], step: usize) -> Vec<Response> {
+        let mut rx = MockRx { bytes, step };
+        let mut tx = MockTx(Vec::new());
+        let exit = ready(serve(&mut rx, &mut tx, echo));
+        assert_eq!(exit, Exit::Io(ErrorKind::NotConnected));
+
+        let text = String::from_utf8(tx.0).unwrap();
+        assert!(text.ends_with('\n'), "返答が改行で終わっていない: {text}");
+        text.lines()
+            .map(|line| Response::parse(line.as_bytes()).expect("返答を読めない"))
+            .collect()
+    }
+
+    /// どこで区切られて届いても、1行ずつ順に答えること
+    /// 壊れた行があっても、次の行には影響しない
+    #[test]
+    fn answers_each_line_however_split() {
+        // 1行目は CHUNK をまたぐ。残りの2行は、1行目の終わりと同じ塊で届く
+        let long = vec![format!("wss://{}.example.com", "a".repeat(CHUNK))];
+        let short = vec!["wss://b.example.com".to_string()];
+
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(Request::SetRelays(long.clone()).to_json().as_bytes());
+        bytes.extend_from_slice(b"\n{\"set_relays\":\n");
+        bytes.extend_from_slice(Request::SetRelays(short.clone()).to_json().as_bytes());
+        bytes.push(b'\n');
+
+        let want = [
+            echoed(long),
+            Response::Error(ErrorCode::BadRequest),
+            echoed(short),
+        ];
+        for step in [1, CHUNK - 1, CHUNK] {
+            assert_eq!(responses(&bytes, step), want, "{step} バイトずつ");
+        }
+    }
+
+    /// MAX_LINE ちょうどの行には答え、1バイトでも超えたら TooLarge を返すこと
+    /// 長すぎた行の次の行には、いつもどおり答える
+    #[test]
+    fn line_length_limit() {
+        let mut bytes = Vec::new();
+        for len in [MAX_LINE, MAX_LINE + 1, 0] {
+            // 後ろの空白は JSON として無視される
+            let json = Request::Status.to_json();
+            bytes.extend_from_slice(format!("{:len$}\n", json.as_str()).as_bytes());
+        }
+
+        assert_eq!(
+            responses(&bytes, CHUNK),
+            [
+                Response::Success,
+                Response::Error(ErrorCode::TooLarge),
+                Response::Success,
+            ]
+        );
+    }
+}

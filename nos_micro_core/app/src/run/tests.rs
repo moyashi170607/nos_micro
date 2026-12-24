@@ -252,6 +252,44 @@ fn revoke_all_forgets_clients() {
     assert!(saved_clients(&mut f).is_empty());
 }
 
+/// FactoryReset から再起動までの間に connect されても、そのセッションは戻らないこと
+/// 動いている Bunker は消した鍵を持ち続けるので、消したあとの Flash にセッションを書く
+#[test]
+fn session_saved_after_factory_reset_is_dropped() {
+    let mut f = new_flash();
+    let relays = MockRelays::new([HOST]);
+    let time = MockTime::at(T0);
+    let (app, transport) = new_app(&mut f, &[URL]);
+    let mut c = Client::new(sk(10), transport);
+    let p = connect_params(&app, &time, transport);
+    let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
+    run.step();
+
+    let limit = SetupLimit {
+        wifi: true,
+        max_relays: 1,
+    };
+    let r = app.handle_setup(Request::FactoryReset, &time, limit);
+    assert_eq!(r, Response::Success);
+    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    assert_eq!(r.expect("返信がない")["result"], "ack");
+    drop(run);
+    drop(app);
+
+    let mut store = Store::new(&mut f, layout());
+    let written = store.load_sessions(&transport).unwrap();
+    assert_eq!(written.len(), 1, "消したあとにセッションが書かれていない");
+
+    // 同じ乱数からは同じ通信用の鍵ができるので、1つ進めておく
+    let mut rng = CounterRng::default();
+    let _ = signer::byte32(&mut rng);
+
+    // 再起動して、鍵を取り込み直す
+    boot(&mut store, &mut rng, SessionLimit::DEFAULT).unwrap();
+    import_user_key(&mut store, &mut rng, sk(2), vec![], SessionLimit::DEFAULT).unwrap();
+    assert!(saved_clients(&mut f).is_empty());
+}
+
 // ---- つなぎ直し ----
 
 /// CLOSED の理由に合わせた時間だけ待ってから、つなぎ直すこと
