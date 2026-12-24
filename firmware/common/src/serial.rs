@@ -30,6 +30,15 @@ pub enum Exit {
     Io(ErrorKind),
 }
 
+#[allow(async_fn_in_trait)]
+pub trait SetupPort {
+    /// 要求に答え続け、再起動が必要になったら返る
+    /// 最後の返答が PC に届いてから返ること
+    async fn run<H>(self, handle: H)
+    where
+        H: FnMut(Request) -> Response;
+}
+
 /// 要求を1行ずつ読み、返答を1行ずつ返す
 pub async fn serve<Rx, Tx, H>(rx: &mut Rx, tx: &mut Tx, mut handle: H) -> Exit
 where
