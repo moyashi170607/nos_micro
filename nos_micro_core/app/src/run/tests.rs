@@ -25,6 +25,11 @@ const OTHER_URL: &str = "wss://other.example.com";
 /// 時刻を合わせたときの UNIX 時刻
 const T0: u64 = 1_700_000_000;
 
+const LIMIT: SetupLimit = SetupLimit {
+    wifi: true,
+    max_relays: 1,
+};
+
 type TestApp<'f> = App<&'f mut Flash, CounterRng>;
 
 /// ユーザーの鍵を取り込んだ直後の App と、通信用の公開鍵
@@ -218,7 +223,8 @@ fn cancelled_secret_is_rejected() {
     let (app, transport) = new_app(&mut f, &[URL]);
     let mut c = Client::new(sk(10), transport);
     let p = connect_params(&app, &time, transport);
-    app.cancel_pairing();
+    let r = app.handle_setup(Request::CancelPairing, &time, true, LIMIT);
+    assert_eq!(r, Response::Success);
 
     let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
     run.step();
@@ -230,7 +236,7 @@ fn cancelled_secret_is_rejected() {
     assert!(saved_clients(&mut f).is_empty());
 }
 
-/// revoke_all で切ったクライアントには答えず、Flash からも消えること
+/// RevokeAll で切ったクライアントには答えず、Flash からも消えること
 #[test]
 fn revoke_all_forgets_clients() {
     let mut f = new_flash();
@@ -244,7 +250,8 @@ fn revoke_all_forgets_clients() {
     let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
     assert_eq!(r.expect("返信がない")["result"], "ack");
 
-    app.revoke_all().unwrap();
+    let r = app.handle_setup(Request::RevokeAll, &time, true, LIMIT);
+    assert_eq!(r, Response::Success);
     assert!(call(&mut run, &relays, HOST, &mut c, "ping", &[], now(&time)).is_none());
 
     drop(run);
@@ -265,11 +272,7 @@ fn session_saved_after_factory_reset_is_dropped() {
     let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
     run.step();
 
-    let limit = SetupLimit {
-        wifi: true,
-        max_relays: 1,
-    };
-    let r = app.handle_setup(Request::FactoryReset, &time, limit);
+    let r = app.handle_setup(Request::FactoryReset, &time, true, LIMIT);
     assert_eq!(r, Response::Success);
     let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
     assert_eq!(r.expect("返信がない")["result"], "ack");
@@ -288,6 +291,47 @@ fn session_saved_after_factory_reset_is_dropped() {
     boot(&mut store, &mut rng, SessionLimit::DEFAULT).unwrap();
     import_user_key(&mut store, &mut rng, sk(2), vec![], SessionLimit::DEFAULT).unwrap();
     assert!(saved_clients(&mut f).is_empty());
+}
+
+// ---- 動作の状況 ----
+
+/// ネットワーク・時刻・リレーの状況が、進むたびに Status に出ること
+/// 閉じられたリレーだけが、つなぎ直すまで connected_relays から外れる
+#[test]
+fn status_follows_progress() {
+    let mut f = new_flash();
+    let relays = MockRelays::new([HOST, OTHER_HOST]);
+    let time = MockTime::new();
+    let (app, _) = new_app(&mut f, &[URL, OTHER_URL]);
+    let running = |network_up| {
+        match app.handle_setup(Request::Status, &time, network_up, LIMIT) {
+            Response::Status { running, .. } => running.expect("動いていないことになっている"),
+            r => panic!("Status でない: {r:?}"),
+        }
+    };
+    let state = |network, clock, connected: &[&str]| Running {
+        network,
+        clock,
+        connected_relays: connected.iter().map(|u| u.to_string()).collect(),
+    };
+
+    let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
+    run.step();
+    assert_eq!(running(false), state(false, false, &[]));
+    assert_eq!(running(true), state(true, false, &[]));
+
+    time.set(T0);
+    time.advance_ms(CLOCK_POLL_MS);
+    run.step();
+    assert_eq!(running(true), state(true, true, &[URL, OTHER_URL]));
+
+    relays.send_raw(HOST, &closed("error: shutting down"));
+    run.step();
+    assert_eq!(running(true), state(true, true, &[OTHER_URL]));
+
+    time.advance_ms(RETRY_MIN_MS);
+    run.step();
+    assert_eq!(running(true), state(true, true, &[URL, OTHER_URL]));
 }
 
 // ---- つなぎ直し ----

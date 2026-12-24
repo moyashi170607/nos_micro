@@ -175,7 +175,7 @@ mod tests {
     use super::*;
     use alloc::string::ToString;
 
-    use crate::test_util::{CounterRng, Flash, layout, new_flash};
+    use crate::test_util::{CounterRng, Flash, layout, new_flash, sk};
 
     const URL: &str = "wss://relay.example.com";
     const LIMIT: SetupLimit = SetupLimit {
@@ -183,15 +183,19 @@ mod tests {
         max_relays: 2,
     };
 
-    /// SetRelays を送る
-    fn send_relays(f: &mut Flash, urls: &[&str]) -> Response {
-        let relays = urls.iter().map(|u| u.to_string()).collect();
+    fn send(f: &mut Flash, request: Request) -> Response {
         handle(
             &mut Store::new(f, layout()),
             &mut CounterRng::default(),
             LIMIT,
-            Request::SetRelays(relays),
+            request,
         )
+    }
+
+    /// SetRelays を送る
+    fn send_relays(f: &mut Flash, urls: &[&str]) -> Response {
+        let relays = urls.iter().map(|u| u.to_string()).collect();
+        send(f, Request::SetRelays(relays))
     }
 
     /// Flash に保存されているリレー
@@ -227,5 +231,42 @@ mod tests {
         let r = send_relays(&mut f, &[URL, "wss://RELAY.example.com:443/", OTHER_PATH]);
         assert_eq!(r, Response::Success);
         assert_eq!(saved_relays(&mut f), [URL, OTHER_PATH]);
+    }
+
+    /// Status の pubkey が、取り込んだユーザーの鍵の公開鍵になること
+    /// 通信用の鍵と取り違えると、違う公開鍵になる
+    #[test]
+    fn status_shows_user_pubkey() {
+        /// 秘密鍵 1 の公開鍵
+        const G_X: &str = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+
+        fn status_pubkey(f: &mut Flash) -> Option<String> {
+            match send(f, Request::Status) {
+                Response::Status { pubkey, .. } => pubkey.map(|pk| pk.to_hex()),
+                r => panic!("Status でない: {r:?}"),
+            }
+        }
+
+        let mut f = new_flash();
+        assert_eq!(status_pubkey(&mut f), None);
+
+        assert_eq!(send(&mut f, Request::ImportKey(sk(1))), Response::Success);
+        assert_eq!(status_pubkey(&mut f).as_deref(), Some(G_X));
+    }
+
+    /// App が動いていないと答えられない要求には、鍵がなければ NoKey、あれば NotRunning を返すこと
+    #[test]
+    fn app_requests_need_running_app() {
+        let requests = || [Request::StartPairing, Request::CancelPairing, Request::RevokeAll];
+
+        let mut f = new_flash();
+        for request in requests() {
+            assert_eq!(send(&mut f, request), Response::Error(ErrorCode::NoKey));
+        }
+
+        assert_eq!(send(&mut f, Request::ImportKey(sk(1))), Response::Success);
+        for request in requests() {
+            assert_eq!(send(&mut f, request), Response::Error(ErrorCode::NotRunning));
+        }
     }
 }
