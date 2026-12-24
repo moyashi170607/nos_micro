@@ -53,7 +53,12 @@ fn new_app<'f>(f: &'f mut Flash, urls: &[&str]) -> (TestApp<'f>, PublicKey) {
 /// 再起動して、Flash から戻したセッションのクライアントを返す
 fn saved_clients(f: &mut Flash) -> Vec<PublicKey> {
     let mut rng = CounterRng::default();
-    let b = boot(&mut Store::new(f, layout()), &mut rng, SessionLimit::DEFAULT).unwrap();
+    let b = boot(
+        &mut Store::new(f, layout()),
+        &mut rng,
+        SessionLimit::DEFAULT,
+    )
+    .unwrap();
     b.bunker
         .expect("Bunker がない")
         .sessions()
@@ -131,7 +136,15 @@ fn connect_is_answered_and_saved() {
         run.step();
         assert_eq!(relays.connections(HOST), 1);
 
-        let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+        let r = call(
+            &mut run,
+            &relays,
+            HOST,
+            &mut c,
+            "connect",
+            &[&p[0], &p[1]],
+            now(&time),
+        );
         assert_eq!(r.expect("返信がない")["result"], "ack");
         c.pubkey()
     };
@@ -154,11 +167,30 @@ fn serves_every_relay() {
     assert_eq!(relays.connections(HOST), 1);
     assert_eq!(relays.connections(OTHER_HOST), 1);
 
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 
-    let r = call(&mut run, &relays, OTHER_HOST, &mut c, "ping", &[], now(&time));
-    assert_eq!(r.expect("もう 1 本のリレーで答えていない")["result"], "pong");
+    let r = call(
+        &mut run,
+        &relays,
+        OTHER_HOST,
+        &mut c,
+        "ping",
+        &[],
+        now(&time),
+    );
+    assert_eq!(
+        r.expect("もう 1 本のリレーで答えていない")["result"],
+        "pong"
+    );
     // ping の返信は HOST には送らない
     assert_eq!(replies(&relays, HOST, &c).len(), 1);
 }
@@ -177,7 +209,15 @@ fn skips_invalid_url() {
     run.step();
     assert_eq!(relays.connections(HOST), 1);
 
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 }
 
@@ -208,7 +248,15 @@ fn waits_for_clock() {
 
     let mut c = Client::new(sk(10), transport);
     let p = connect_params(&app, &time, transport);
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 }
 
@@ -228,7 +276,15 @@ fn cancelled_secret_is_rejected() {
 
     let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
     run.step();
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert!(r.is_none());
 
     drop(run);
@@ -247,7 +303,15 @@ fn revoke_all_forgets_clients() {
     let p = connect_params(&app, &time, transport);
     let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
     run.step();
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 
     let r = app.handle_setup(Request::RevokeAll, &time, true, LIMIT);
@@ -274,7 +338,15 @@ fn session_saved_after_factory_reset_is_dropped() {
 
     let r = app.handle_setup(Request::FactoryReset, &time, true, LIMIT);
     assert_eq!(r, Response::Success);
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
     drop(run);
     drop(app);
@@ -303,11 +375,9 @@ fn status_follows_progress() {
     let relays = MockRelays::new([HOST, OTHER_HOST]);
     let time = MockTime::new();
     let (app, _) = new_app(&mut f, &[URL, OTHER_URL]);
-    let running = |network_up| {
-        match app.handle_setup(Request::Status, &time, network_up, LIMIT) {
-            Response::Status { running, .. } => running.expect("動いていないことになっている"),
-            r => panic!("Status でない: {r:?}"),
-        }
+    let running = |network_up| match app.handle_setup(Request::Status, &time, network_up, LIMIT) {
+        Response::Status { running, .. } => running.expect("動いていないことになっている"),
+        r => panic!("Status でない: {r:?}"),
     };
     let state = |network, clock, connected: &[&str]| Running {
         network,
@@ -358,15 +428,31 @@ fn reconnects_after_closed() {
 
         time.advance_ms(wait - 1);
         run.step();
-        assert_eq!(relays.connections(HOST), 1, "{message}: 待ち終わる前につないだ");
+        assert_eq!(
+            relays.connections(HOST),
+            1,
+            "{message}: 待ち終わる前につないだ"
+        );
         time.advance_ms(1);
         run.step();
         assert_eq!(relays.connections(HOST), 2, "{message}: つなぎ直していない");
 
         let mut c = Client::new(sk(10), transport);
         let p = connect_params(&app, &time, transport);
-        let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
-        assert_eq!(r.expect("つなぎ直したあとに答えていない")["result"], "ack", "{message}");
+        let r = call(
+            &mut run,
+            &relays,
+            HOST,
+            &mut c,
+            "connect",
+            &[&p[0], &p[1]],
+            now(&time),
+        );
+        assert_eq!(
+            r.expect("つなぎ直したあとに答えていない")["result"],
+            "ack",
+            "{message}"
+        );
     }
 }
 
