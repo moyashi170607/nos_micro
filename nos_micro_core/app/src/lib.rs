@@ -5,6 +5,7 @@ use nostr::types::Timestamp;
 
 pub mod boot;
 pub mod run;
+pub mod settings;
 
 #[cfg(test)]
 mod test_util;

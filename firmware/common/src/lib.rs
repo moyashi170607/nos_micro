@@ -5,6 +5,7 @@ pub mod clock;
 pub mod connection;
 pub mod ntp;
 pub mod rng;
+pub mod serial;
 pub mod ws;
 
 #[cfg(test)]

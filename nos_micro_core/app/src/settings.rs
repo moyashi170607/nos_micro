@@ -1,0 +1,146 @@
+//! 届いた設定の要求に答える
+//! Flash に書くだけで、動いている接続には反映しない
+//! 再起動するとboot が読み込む
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::ops::RangeInclusive;
+
+use embedded_storage::nor_flash::NorFlash;
+use nostr::key::SecretKey;
+use rand_core::CryptoRngCore;
+use relay::server::WsServer;
+use setup::{
+    ErrorCode, Request,
+    Response::{self},
+};
+use storage::{Error, NetworkConfig, Store, WifiConfig};
+
+use crate::boot::{ImportError, load_network, save_user_key};
+
+/// SSID の長さの範囲（バイト）
+const SSID_LEN: RangeInclusive<usize> = 1..=32;
+/// WPA のパスワードの長さの範囲（バイト）
+const PASSWORD_LEN: RangeInclusive<usize> = 8..=63;
+
+/// 接続できるリレーの上限
+/// ボード側のコードで値を設定する
+#[derive(Debug, Clone, Copy)]
+pub struct SetupLimit {
+    /// Wi-Fiがあるボードか
+    pub wifi: bool,
+    /// リレーの本数の上限
+    pub max_relays: usize,
+}
+
+/// App が動いていないとき（設定がそろう前など）はこれを直接使う
+/// 動いているときは App::handle_setup を使う
+pub fn handle<F: NorFlash, R: CryptoRngCore>(
+    store: &mut Store<F>,
+    rng: &mut R,
+    limit: SetupLimit,
+    request: Request,
+) -> Response {
+    let done = match request {
+        Request::Status => return status(store).unwrap_or_else(Response::Error),
+        Request::SetWifi { ssid, password } => {
+            set_wifi(store, limit, WifiConfig { ssid, password })
+        }
+        Request::SetRelays(relays) => set_relays(store, limit, relays),
+        Request::ImportKey(user) => import_key(store, rng, user),
+        Request::StartPairing => has_key(store).and_then(|has_key| {
+            Err(if has_key {
+                ErrorCode::ClockNotReady
+            } else {
+                ErrorCode::NoKey
+            })
+        }),
+        Request::FactoryReset => store.erase_all().map_err(error_code),
+        Request::Restart => Ok(()),
+    };
+
+    match done {
+        Ok(()) => Response::Success,
+        Err(code) => Response::Error(code),
+    }
+}
+
+///　起動に必要な設定が揃っているか
+pub fn is_ready(network: &NetworkConfig, limit: SetupLimit) -> bool {
+    !network.bunker_relays.is_empty() && (!limit.wifi || network.wifi.is_some())
+}
+
+fn error_code<E>(e: Error<E>) -> ErrorCode {
+    match e {
+        Error::TooLarge => ErrorCode::TooLarge,
+        Error::Flash(_) | Error::Corrupted => ErrorCode::Storage,
+    }
+}
+
+fn has_key<F: NorFlash>(store: &mut Store<F>) -> Result<bool, ErrorCode> {
+    let keys = store.load_seckey().map_err(error_code)?;
+    Ok(keys.is_some_and(|k| k.user.is_some()))
+}
+
+fn status<F: NorFlash>(store: &mut Store<F>) -> Result<Response, ErrorCode> {
+    let network = load_network(store).map_err(error_code)?;
+    Ok(Response::Status {
+        wifi: network.wifi.is_some(),
+        relays: network.bunker_relays,
+        has_key: has_key(store)?,
+    })
+}
+
+fn update_network<F: NorFlash>(
+    store: &mut Store<F>,
+    change: impl FnOnce(&mut NetworkConfig),
+) -> Result<(), ErrorCode> {
+    let mut network = load_network(store).map_err(error_code)?;
+    change(&mut network);
+    store.save_network(&network).map_err(error_code)
+}
+
+fn set_wifi<F: NorFlash>(
+    store: &mut Store<F>,
+    limit: SetupLimit,
+    wifi: WifiConfig,
+) -> Result<(), ErrorCode> {
+    if !limit.wifi {
+        return Err(ErrorCode::Unsupported);
+    }
+
+    let password_ok = wifi.password.is_empty() || PASSWORD_LEN.contains(&wifi.password.len());
+    if !SSID_LEN.contains(&wifi.ssid.len()) || !password_ok {
+        return Err(ErrorCode::BadRequest);
+    }
+
+    update_network(store, |n| n.wifi = Some(wifi))
+}
+
+fn set_relays<F: NorFlash>(
+    store: &mut Store<F>,
+    limit: SetupLimit,
+    relays: Vec<String>,
+) -> Result<(), ErrorCode> {
+    if relays.len() > limit.max_relays {
+        return Err(ErrorCode::TooLarge);
+    }
+
+    if relays.iter().any(|uri| WsServer::parse(uri).is_none()) {
+        return Err(ErrorCode::InvalidRelay);
+    }
+
+    update_network(store, |n| n.bunker_relays = relays)
+}
+
+fn import_key<F: NorFlash, R: CryptoRngCore>(
+    store: &mut Store<F>,
+    rng: &mut R,
+    user: SecretKey,
+) -> Result<(), ErrorCode> {
+    match save_user_key(store, rng, user) {
+        Ok(_) => Ok(()),
+        Err(ImportError::AlreadyImported) => Err(ErrorCode::AlreadyImported),
+        Err(ImportError::Storage(e)) => Err(error_code(e)),
+    }
+}

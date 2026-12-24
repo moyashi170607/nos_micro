@@ -646,10 +646,12 @@ dependencies = [
  "rand_chacha",
  "rand_core 0.6.4",
  "relay",
+ "setup",
  "sntpc",
  "sntpc-net-embassy",
  "sntpc-time-embassy",
  "universal-time",
+ "zeroize",
 ]
 
 [[package]]

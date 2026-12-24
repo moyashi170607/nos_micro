@@ -106,6 +106,8 @@ pub(crate) fn save_user_key<F: NorFlash, R: CryptoRngCore>(
         user: existing,
     } = load_or_create_keys(store, rng)?;
 
+    // 上書きはしない
+    // ペアリング済みのクライアントに、承認していない別のユーザーとして署名させることになるため
     if existing.is_some() {
         return Err(ImportError::AlreadyImported);
     }

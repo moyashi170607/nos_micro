@@ -6,6 +6,7 @@ use embedded_hal_async::delay::DelayNs;
 use embedded_storage::nor_flash::NorFlash;
 use futures_util::future::join_all;
 use nostr::event::Event;
+use setup::{Request, Response};
 
 use nostr::types::Timestamp;
 use rand_core::CryptoRngCore;
@@ -16,7 +17,8 @@ use relay::subscription::{self, Subscription};
 use signer::bunker::Bunker;
 use storage::{SessionRecord, Store};
 
-use crate::Clock;
+use crate::settings::SetupLimit;
+use crate::{Clock, settings};
 
 /// 時刻が合うのを待つ間隔
 const CLOCK_POLL_MS: u32 = 1_000;
@@ -73,6 +75,28 @@ impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
             rng: RefCell::new(rng),
             relays,
             relay_limit,
+        }
+    }
+
+    /// 設定の要求に答える
+    pub fn handle_setup<C: Clock>(
+        &self,
+        request: Request,
+        clock: &C,
+        limit: SetupLimit,
+    ) -> Response {
+        match request {
+            Request::StartPairing => match self.start_pairing(clock) {
+                Some(uri) => Response::BunkerUri(uri),
+                None => Response::Error(setup::ErrorCode::ClockNotReady),
+            },
+
+            request => settings::handle(
+                &mut self.store.borrow_mut(),
+                &mut *self.rng.borrow_mut(),
+                limit,
+                request,
+            ),
         }
     }
 

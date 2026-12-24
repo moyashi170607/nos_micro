@@ -79,13 +79,19 @@ impl Request {
     pub fn to_json(&self) -> Zeroizing<String> {
         Zeroizing::new(serde_json::to_string(self).expect("JSONにできない値は持たない"))
     }
+
+    /// Success を返したら再起動するもの
+    /// FactoryReset のあとも、動いている Bunkerは消した鍵をメモリに持ち続けるので再起動する
+    pub fn needs_restart(&self) -> bool {
+        matches!(self, Self::Restart | Self::FactoryReset)
+    }
 }
 
 /// マイコンからPCへ
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Response {
-    Ok,
+    Success,
     Status {
         /// Wi-Fiを設定済みか
         wifi: bool,
