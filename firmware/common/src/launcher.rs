@@ -15,6 +15,7 @@ const MIN_SLOT: usize = 4096;
 pub struct Board<F, P> {
     pub flash: F,
     /// 設定を保存するアドレスの先頭
+    /// ここから 6 スロットぶん空けておくこと
     pub storage_start: u32,
     pub port: P,
     pub rng: RngSource,
