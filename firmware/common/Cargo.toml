@@ -3,10 +3,6 @@ name = "firmware_common"
 version.workspace = true
 edition.workspace = true
 
-# [features]
-# # embassy-usb で USB シリアルを出すボード向け
-# usb = ["dep:embassy-usb"]
-
 [dependencies]
 app = { path = "../../nos_micro_core/app" }
 relay = { path = "../../nos_micro_core/relay" }
