@@ -5,9 +5,14 @@
 
 use alloc::vec::Vec;
 
+use embassy_time::{Duration, with_timeout};
 use embedded_io_async::{Error as _, ErrorKind, Read, Write};
 use setup::{ErrorCode, Request, Response};
 use zeroize::{Zeroize, Zeroizing};
+
+/// 再起動する前の返答を送り終わるまでの上限
+/// 確実にリセットを実行するため
+const RESTART_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// 1行の上限
 pub const MAX_LINE: usize = 2048;
@@ -97,11 +102,12 @@ where
 
     let restart = request.needs_restart();
     let response = handle(request);
-    let sent = send(tx, &response).await;
 
     if restart && response == Response::Success {
+        let _ = with_timeout(RESTART_SEND_TIMEOUT, send(tx, &response)).await;
         return Some(Exit::Restart);
     }
 
+    let sent = send(tx, &response).await;
     sent.err()
 }
