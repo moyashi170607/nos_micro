@@ -5,6 +5,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::ops::RangeInclusive;
+use signer::signer::public_key;
 
 use embedded_storage::nor_flash::NorFlash;
 use nostr::key::SecretKey;
@@ -13,6 +14,7 @@ use relay::server::WsServer;
 use setup::{
     ErrorCode, Request,
     Response::{self},
+    Running,
 };
 use storage::{Error, NetworkConfig, Store, WifiConfig};
 
@@ -42,19 +44,15 @@ pub fn handle<F: NorFlash, R: CryptoRngCore>(
     request: Request,
 ) -> Response {
     let done = match request {
-        Request::Status => return status(store).unwrap_or_else(Response::Error),
+        Request::Status => return status(store, rng, None).unwrap_or_else(Response::Error),
+        Request::StartPairing | Request::CancelPairing | Request::RevokeAll => {
+            Err(not_running(store))
+        }
         Request::SetWifi { ssid, password } => {
             set_wifi(store, limit, WifiConfig { ssid, password })
         }
         Request::SetRelays(relays) => set_relays(store, limit, relays),
         Request::ImportKey(user) => import_key(store, rng, user),
-        Request::StartPairing => has_key(store).and_then(|has_key| {
-            Err(if has_key {
-                ErrorCode::NotRunning
-            } else {
-                ErrorCode::NoKey
-            })
-        }),
         Request::FactoryReset => store.erase_all().map_err(error_code),
         Request::Restart => Ok(()),
     };
@@ -70,25 +68,42 @@ pub fn is_ready(network: &NetworkConfig, limit: SetupLimit) -> bool {
     !network.bunker_relays.is_empty() && (!limit.wifi || network.wifi.is_some())
 }
 
-fn error_code<E>(e: Error<E>) -> ErrorCode {
+pub(crate) fn error_code<E>(e: Error<E>) -> ErrorCode {
     match e {
         Error::TooLarge => ErrorCode::TooLarge,
         Error::Flash(_) | Error::Corrupted => ErrorCode::Storage,
     }
 }
 
-fn has_key<F: NorFlash>(store: &mut Store<F>) -> Result<bool, ErrorCode> {
-    let keys = store.load_seckey().map_err(error_code)?;
-    Ok(keys.is_some_and(|k| k.user.is_some()))
-}
-
-fn status<F: NorFlash>(store: &mut Store<F>) -> Result<Response, ErrorCode> {
+/// runningはAppが動いていなければNone
+pub(crate) fn status<F: NorFlash, R: CryptoRngCore>(
+    store: &mut Store<F>,
+    rng: &mut R,
+    running: Option<Running>,
+) -> Result<Response, ErrorCode> {
     let network = load_network(store).map_err(error_code)?;
+    let user = load_user(store)?.map(|sk| public_key(sk, rng));
+
     Ok(Response::Status {
         wifi: network.wifi.is_some(),
         relays: network.bunker_relays,
-        has_key: has_key(store)?,
+        pubkey: user,
+        running: running,
     })
+}
+
+fn load_user<F: NorFlash>(store: &mut Store<F>) -> Result<Option<SecretKey>, ErrorCode> {
+    let keys = store.load_seckey().map_err(error_code)?;
+    Ok(keys.and_then(|k| k.user))
+}
+
+///Appが動いていない理由
+fn not_running<F: NorFlash>(store: &mut Store<F>) -> ErrorCode {
+    match load_user(store) {
+        Ok(Some(_)) => ErrorCode::NotRunning,
+        Ok(None) => ErrorCode::NoKey,
+        Err(code) => code,
+    }
 }
 
 fn update_network<F: NorFlash>(

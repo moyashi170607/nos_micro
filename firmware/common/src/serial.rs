@@ -12,7 +12,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 /// 再起動する前の返答を送り終わるまでの上限
 /// 確実にリセットを実行するため
-const RESTART_SEND_TIMEOUT: Duration = Duration::from_secs(1);
+const SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// 1行の上限
 pub const MAX_LINE: usize = 2048;
@@ -70,13 +70,17 @@ where
 }
 
 async fn send<Tx: Write>(tx: &mut Tx, response: &Response) -> Result<(), Exit> {
-    let io = |e: Tx::Error| Exit::Io(e.kind());
     let json = Zeroizing::new(response.to_json());
+    let write = async {
+        tx.write_all(json.as_bytes()).await?;
+        tx.write_all(b"\n").await?;
+        tx.flush().await
+    };
 
-    tx.write_all(json.as_bytes()).await.map_err(io)?;
-
-    tx.write_all(b"\n").await.map_err(io)?;
-    tx.flush().await.map_err(io)
+    match with_timeout(SEND_TIMEOUT, write).await {
+        Ok(r) => r.map_err(|e: Tx::Error| Exit::Io(e.kind())),
+        Err(_) => Err(Exit::Io(ErrorKind::TimedOut)),
+    }
 }
 
 /// 1行分答える
@@ -104,7 +108,7 @@ where
     let response = handle(request);
 
     if restart && response == Response::Success {
-        let _ = with_timeout(RESTART_SEND_TIMEOUT, send(tx, &response)).await;
+        let _ = with_timeout(SEND_TIMEOUT, send(tx, &response)).await;
         return Some(Exit::Restart);
     }
 
@@ -179,7 +183,8 @@ mod tests {
         Response::Status {
             wifi: false,
             relays,
-            has_key: false,
+            pubkey: None,
+            running: None,
         }
     }
 

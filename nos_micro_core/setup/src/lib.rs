@@ -12,7 +12,7 @@ extern crate alloc;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use nostr::key::SecretKey;
+use nostr::key::{PublicKey, SecretKey};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -46,6 +46,18 @@ pub enum ErrorCode {
     Storage,
 }
 
+/// 署名の処理（App）が動いているときの状況
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Running {
+    /// IP アドレスをもらえているか
+    pub network: bool,
+    /// 時刻が合っているか
+    pub clock: bool,
+    /// 今つながっているリレー
+    /// 起動時の設定でつなぐので、あとから変えたリレーは再起動するまで入らない
+    pub connected_relays: Vec<String>,
+}
+
 /// PCからマイコンへの要求
 /// Debugで表示しても、パスワードと鍵は表示されない
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +77,10 @@ pub enum Request {
     ImportKey(#[serde(with = "nsec")] SecretKey),
     /// ペアリングを始め、bunker URIを受け取る
     StartPairing,
+    /// 現在出ているbunker URIを無効にする
+    CancelPairing,
+    /// 接続済みクライアントを全て切る
+    RevokeAll,
     /// 再起動
     Restart,
     /// 鍵・Wi-Fi設定・リレー・セッションを全て消す
@@ -100,8 +116,10 @@ pub enum Response {
         /// Wi-Fiを設定済みか
         wifi: bool,
         relays: Vec<String>,
-        ///ユーザーの鍵を取り込み済みか
-        has_key: bool,
+        ///ユーザーの公開鍵
+        pubkey: Option<PublicKey>,
+        /// 動作の状況
+        running: Option<Running>,
     },
     BunkerUri(String),
     Error(ErrorCode),
