@@ -39,6 +39,9 @@ pub enum ErrorCode {
     NoKey,
     /// 時刻がまだ合っていない
     ClockNotReady,
+    /// 鍵はあるが、署名の処理（App）がまだ動いていない
+    /// 足りない設定を入れて、再起動すると動く
+    NotRunning,
     /// Flash の読み書きに失敗した
     Storage,
 }
@@ -56,6 +59,7 @@ pub enum Request {
         password: Zeroizing<String>,
     },
     /// 接続するリレーを全て入力したものに置き換える
+    /// 重複したものは1つにまとめる
     SetRelays(Vec<String>),
     /// ユーザーの鍵を取り込む
     ImportKey(#[serde(with = "nsec")] SecretKey),

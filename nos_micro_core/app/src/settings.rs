@@ -50,7 +50,7 @@ pub fn handle<F: NorFlash, R: CryptoRngCore>(
         Request::ImportKey(user) => import_key(store, rng, user),
         Request::StartPairing => has_key(store).and_then(|has_key| {
             Err(if has_key {
-                ErrorCode::ClockNotReady
+                ErrorCode::NotRunning
             } else {
                 ErrorCode::NoKey
             })
@@ -122,15 +122,24 @@ fn set_relays<F: NorFlash>(
     limit: SetupLimit,
     relays: Vec<String>,
 ) -> Result<(), ErrorCode> {
-    if relays.len() > limit.max_relays {
+    // 同じリレーに何本もつながないように、重複は最初の1つだけ残す
+    let mut servers: Vec<WsServer> = Vec::new();
+    let mut unique: Vec<String> = Vec::new();
+
+    for url in &relays {
+        let server = WsServer::parse(url).ok_or(ErrorCode::InvalidRelay)?;
+        if servers.iter().any(|s| s.is_same(&server)) {
+            continue;
+        }
+        servers.push(server);
+        unique.push(url.clone());
+    }
+
+    if unique.len() > limit.max_relays {
         return Err(ErrorCode::TooLarge);
     }
 
-    if relays.iter().any(|uri| WsServer::parse(uri).is_none()) {
-        return Err(ErrorCode::InvalidRelay);
-    }
-
-    update_network(store, |n| n.bunker_relays = relays)
+    update_network(store, |n| n.bunker_relays = unique)
 }
 
 fn import_key<F: NorFlash, R: CryptoRngCore>(
