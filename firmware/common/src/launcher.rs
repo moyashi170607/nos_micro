@@ -52,7 +52,7 @@ pub struct Board<F, P, L> {
     pub port: P,
     pub link: L,
     /// ソケット数
-    /// リレーの本数+DNS+NTP以上にすること
+    /// リレーの本数+DNS+NTP以上（DHCP を使うならさらに+1）にすること
     /// 足りないとpanicする
     pub stack: Stack<'static>,
     pub rng: RngSource,

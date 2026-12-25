@@ -109,17 +109,3 @@ impl<PWR: OutputPin, SPI: SpiBusCyw43> Link for Cyw43Link<PWR, SPI> {
         join3(runner.run(), net.run(), keep_joined).await;
     }
 }
-
-/// チップにファームウェアを書き込んで起動する
-/// State を解放しないので、起動ごとに1回だけ呼ぶこと
-pub async fn start<PWR: OutputPin, SPI: SpiBusCyw43>(
-    pwr: PWR,
-    spi: SPI,
-) -> (
-    NetDriver<'static>,
-    Control<'static>,
-    Runner<'static, SpiBus<PWR, SPI>>,
-) {
-    let state = Box::leak(Box::new(State::new()));
-    cyw43::new(state, pwr, spi, FIRMWARE, NVRAM).await
-}

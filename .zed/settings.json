@@ -1,0 +1,14 @@
+{
+    // firmware/pico2w はワークスペースから exclude しているので、個別に読み込ませる
+    // ボードを増やしたらここと .vscode/settings.json に追加する
+    "lsp": {
+        "rust-analyzer": {
+            "initialization_options": {
+                "linkedProjects": [
+                    "Cargo.toml",
+                    "firmware/pico2w/Cargo.toml"
+                ]
+            }
+        }
+    }
+}

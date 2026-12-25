@@ -1,5 +1,6 @@
 MEMORY {
-    FLASH : ORIGIN = 0x10000000, LENGTH = 4096K
+    /* 末尾の32Kを設定の保存用として用いる */
+    FLASH : ORIGIN = 0x10000000, LENGTH = 4096K - 32K
     /*
      * RAM consists of 8 banks, SRAM0-SRAM7, with a striped mapping.
      * This is usually good for performance, as it distributes load on
