@@ -10,7 +10,7 @@ use embassy_net::Stack;
 use embassy_time::Delay;
 use embedded_storage::nor_flash::NorFlash;
 use signer::bunker::SessionLimit;
-use storage::{Layout, NetworkConfig, Store, WifiConfig};
+pub use storage::{Layout, NetworkConfig, Store, WifiConfig};
 
 use crate::clock::BoardClock;
 use crate::connection::{BufferSizes, EmbassyConnector};
