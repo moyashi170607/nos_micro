@@ -12,6 +12,7 @@ use mock::relays::MockRelays;
 use mock::time::MockTime;
 use nostr::key::PublicKey;
 use serde_json::Value;
+use setup::ErrorCode;
 use signer::bunker::SessionLimit;
 
 use crate::boot::{boot, import_user_key};
@@ -261,6 +262,27 @@ fn waits_for_clock() {
 }
 
 // ---- ペアリングと切断 ----
+
+/// StartPairing に、時刻が合うまでは ClockNotReady を、合ってからは bunker URI を返すこと
+#[test]
+fn start_pairing_returns_uri_once_clock_is_set() {
+    let mut f = new_flash();
+    let time = MockTime::new();
+    let (app, transport) = new_app(&mut f, &[URL]);
+    let start = || app.handle_setup(Request::StartPairing, &time, true, LIMIT);
+
+    assert_eq!(start(), Response::Error(ErrorCode::ClockNotReady));
+
+    time.set(T0);
+    let Response::BunkerUri(uri) = start() else {
+        panic!("bunker URI が返らない");
+    };
+    let head = format!(
+        "bunker://{}?relay=wss%3A%2F%2Frelay.example.com&secret=",
+        transport.to_hex()
+    );
+    assert!(uri.starts_with(&head), "{uri}");
+}
 
 /// 取り消したペアリングの secret では connect できないこと（返信もしない）
 #[test]

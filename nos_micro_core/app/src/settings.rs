@@ -269,4 +269,37 @@ mod tests {
             assert_eq!(send(&mut f, request), Response::Error(ErrorCode::NotRunning));
         }
     }
+
+    /// リレーがあり、Wi-Fi のあるボードなら Wi-Fi も設定してあるときだけ、起動できること
+    #[test]
+    fn ready_needs_relay_and_wifi() {
+        // (Wi-Fi のあるボードか, Wi-Fi を設定したか, リレーを設定したか, 起動できるか)
+        let cases = [
+            (true, true, true, true),
+            (true, false, true, false),
+            (true, true, false, false),
+            // Wi-Fi のないボードは、リレーだけでよい
+            (false, false, true, true),
+            (false, false, false, false),
+        ];
+
+        for (has_wifi, wifi_set, relay_set, want) in cases {
+            let network = NetworkConfig {
+                wifi: wifi_set.then(|| WifiConfig {
+                    ssid: "home".to_string(),
+                    password: "password".to_string().into(),
+                }),
+                bunker_relays: relay_set.then(|| URL.to_string()).into_iter().collect(),
+            };
+            let limit = SetupLimit {
+                wifi: has_wifi,
+                ..LIMIT
+            };
+            assert_eq!(
+                is_ready(&network, limit),
+                want,
+                "ボード: {has_wifi}, Wi-Fi: {wifi_set}, リレー: {relay_set}"
+            );
+        }
+    }
 }
