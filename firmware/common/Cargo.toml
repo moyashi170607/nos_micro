@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+signer = { path = "../../nos_micro_core/signer" }
 app = { path = "../../nos_micro_core/app" }
 relay = { path = "../../nos_micro_core/relay" }
 setup = { path = "../../nos_micro_core/setup" }

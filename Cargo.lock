@@ -708,6 +708,7 @@ dependencies = [
  "rand_core 0.6.4",
  "relay",
  "setup",
+ "signer",
  "sntpc",
  "sntpc-net-embassy",
  "sntpc-time-embassy",
