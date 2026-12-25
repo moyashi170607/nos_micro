@@ -384,7 +384,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "cyw43_blob"
+name = "cyw43_link"
 version = "0.1.0"
 dependencies = [
  "cyw43",

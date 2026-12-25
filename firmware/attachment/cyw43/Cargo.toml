@@ -1,5 +1,5 @@
 [package]
-name = "cyw43_blob"
+name = "cyw43_link"
 version.workspace = true
 edition.workspace = true
 license-file = "include/LICENSE-permissive-binary-license-1.0.txt"
