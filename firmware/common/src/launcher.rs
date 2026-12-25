@@ -1,22 +1,27 @@
 //! ボードから受け取るものと、起動してからの共通の流れ
 
-use app::boot::{Boot, boot};
-use app::run::{App, RelayLimit};
-use app::settings;
+pub use app::run::RelayLimit;
 pub use app::settings::SetupLimit;
-use embassy_futures::join::join3;
-use embassy_futures::select::select;
-use embassy_net::Stack;
-use embassy_time::Delay;
-use embedded_storage::nor_flash::NorFlash;
-use signer::bunker::SessionLimit;
-use storage::{Layout, NetworkConfig, Store, WifiConfig};
+pub use signer::bunker::SessionLimit;
+pub use storage::WifiConfig;
+
+use app::boot::{Boot, boot};
+use app::run::App;
+use app::settings;
+
+use storage::{Layout, NetworkConfig, Store};
 
 use crate::clock::BoardClock;
 use crate::connection::{BufferSizes, EmbassyConnector};
 use crate::ntp::run_ntp_task;
 use crate::rng::RngSource;
 use crate::serial::SetupPort;
+
+use embassy_futures::join::join3;
+use embassy_futures::select::select;
+use embassy_net::Stack;
+use embassy_time::Delay;
+use embedded_storage::nor_flash::NorFlash;
 
 /// 1スロットの最小の大きさ
 /// 消去単位がこれより大きい Flash では、消去単位に合わせる
@@ -47,7 +52,7 @@ pub struct Board<F, P, L> {
     pub port: P,
     pub link: L,
     /// ソケット数
-    /// リレーの本数+DNS+NTP以上にすること
+    /// リレーの本数+DNS+NTP以上（DHCP を使うならさらに+1）にすること
     /// 足りないとpanicする
     pub stack: Stack<'static>,
     pub rng: RngSource,

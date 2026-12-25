@@ -11,6 +11,8 @@ members = [
     "nos_micro_core/app/",
 
     "firmware/common",
+
+    "firmware/attachment/cyw43",
 ]
 resolver = "3"
 exclude = ["firmware/pico", "firmware/pico2w"]
@@ -59,6 +61,9 @@ embedded-io-async = "0.7"
 edge-ws = { version = "0.8", default-features = false, features = ["io"] }
 embedded-tls = { version = "0.19", default-features = false }
 edge-http = { version = "0.9", default-features = false, features = ["io"] }
+
+# 上げるときは firmware/attachment/cyw43
+cyw43 = "0.7"
 
 # テスト専用
 universal-time = { version = "0.3", features = ["std"] }

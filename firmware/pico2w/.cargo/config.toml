@@ -1,3 +1,6 @@
 [build]
 # RP2350 の Cortex-M33 コア向け
 target = "thumbv8m.main-none-eabihf"
+
+[target."thumbv8m.main-none-eabihf"]
+runner = "picotool load -u -v -x -t elf"

@@ -1,0 +1,8 @@
+{
+    // firmware/pico2w はワークスペースから exclude しているので、個別に読み込ませる
+    // ボードを増やしたらここと .zed/settings.json に追加する
+    "rust-analyzer.linkedProjects": [
+        "Cargo.toml",
+        "firmware/pico2w/Cargo.toml"
+    ]
+}

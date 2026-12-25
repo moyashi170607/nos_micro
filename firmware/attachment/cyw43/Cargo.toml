@@ -1,0 +1,17 @@
+[package]
+name = "cyw43_link"
+version.workspace = true
+edition.workspace = true
+license-file = "include/LICENSE-permissive-binary-license-1.0.txt"
+
+[dependencies]
+firmware_common = { path = "../../common" }
+
+cyw43.workspace = true
+embedded-hal.workspace = true
+
+embassy-futures.workspace = true
+embassy-net = { workspace = true, features = ["dhcpv4"] }
+embassy-time.workspace = true
+
+rand_core.workspace = true
