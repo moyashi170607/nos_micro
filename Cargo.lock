@@ -286,6 +286,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "cyw43_blob"
+version = "0.1.0"
+
+[[package]]
 name = "defmt"
 version = "0.3.101"
 source = "registry+https://github.com/rust-lang/crates.io-index"

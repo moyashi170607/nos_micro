@@ -11,6 +11,8 @@ members = [
     "nos_micro_core/app/",
 
     "firmware/common",
+
+    "firmware/attachment/cyw43",
 ]
 resolver = "3"
 exclude = ["firmware/pico", "firmware/pico2w"]

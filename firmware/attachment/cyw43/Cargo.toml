@@ -1,0 +1,4 @@
+[package]
+name = "cyw43_blob"
+version.workspace = true
+edition.workspace = true
