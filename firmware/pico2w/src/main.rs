@@ -62,7 +62,12 @@ async fn main(_spawner: Spawner) {
 
     let mut seed = [0u8; 32];
 
-    Trng::new(p.TRNG, Irqs, trng::Config::default())
+    // embassy-rp 0.10.0 の既定値（25）だと、待つ間にコアが眠ると検査に落ち続けて終わらないことがある
+    // 次の版では既定値が 200 になるので、上げたら消してよい
+    let mut trng_config = trng::Config::default();
+    trng_config.sample_count = 200;
+
+    Trng::new(p.TRNG, Irqs, trng_config)
         .fill_bytes(&mut seed)
         .await;
 
