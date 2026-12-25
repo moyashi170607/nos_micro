@@ -80,6 +80,27 @@ pub fn import_user_key<F: NorFlash, R: CryptoRngCore>(
     relays: Vec<String>,
     limit: SessionLimit,
 ) -> Result<Bunker, ImportError<F::Error>> {
+    // ユーザーの鍵がないうちはセッションを保存しない（保存するのは Bunker だけ）ので、戻すセッションはない
+    let keys = save_user_key(store, rng, user)?;
+    Ok(new_bunker(keys, rng, relays, limit).expect("ユーザーの鍵を代入したばかり"))
+}
+
+///ネットワークの設定を読み込む
+pub(crate) fn load_network<F: NorFlash>(
+    store: &mut Store<F>,
+) -> Result<NetworkConfig, Error<F::Error>> {
+    match store.load_network() {
+        Err(Error::Corrupted) => Ok(NetworkConfig::default()),
+        r => r,
+    }
+}
+
+/// ユーザーの鍵をFlashに保存する
+pub(crate) fn save_user_key<F: NorFlash, R: CryptoRngCore>(
+    store: &mut Store<F>,
+    rng: &mut R,
+    user: SecretKey,
+) -> Result<SecretKeys, ImportError<F::Error>> {
     let SecretKeys {
         transport,
         user: existing,
@@ -91,14 +112,13 @@ pub fn import_user_key<F: NorFlash, R: CryptoRngCore>(
         return Err(ImportError::AlreadyImported);
     }
 
-    // ユーザーの鍵がないうちはセッションを保存しない（保存するのは Bunker だけ）ので、戻すセッションはない
     let keys = SecretKeys {
         transport,
         user: Some(user),
     };
-    store.save_seckey(&keys)?;
 
-    Ok(new_bunker(keys, rng, relays, limit).expect("ユーザーの鍵は入れたばかり"))
+    store.save_seckey(&keys)?;
+    Ok(keys)
 }
 
 /// 鍵を読み込む。初回起動なら通信用の鍵を作って保存する

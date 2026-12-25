@@ -10,9 +10,10 @@ use nostr::{
     },
     types::Timestamp,
 };
+use rand_core::CryptoRngCore;
 use secp256k1::{All, Secp256k1};
 
-use crate::error::Error;
+use crate::{byte32, error::Error};
 
 const MAX_NIP44_PAYLOAD_LEN: usize = 64 * 1024;
 
@@ -159,6 +160,13 @@ impl Signer {
         );
         self.sign_with(&self.transport_keys, unsigned, aux)
     }
+}
+
+/// 秘密鍵に対応する公開鍵
+pub fn public_key<R: CryptoRngCore + ?Sized>(secret: SecretKey, rng: &mut R) -> PublicKey {
+    let mut secp = Secp256k1::signing_only();
+    secp.seeded_randomize(&byte32(rng));
+    Keys::new_with_ctx(&secp, secret).public_key()
 }
 
 #[cfg(test)]

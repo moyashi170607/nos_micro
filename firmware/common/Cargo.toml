@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+signer = { path = "../../nos_micro_core/signer" }
 app = { path = "../../nos_micro_core/app" }
 relay = { path = "../../nos_micro_core/relay" }
+setup = { path = "../../nos_micro_core/setup" }
+storage = { path = "../../nos_micro_core/storage" }
 nostr.workspace = true
 embedded-hal.workspace = true
+embedded-storage.workspace = true
 
 embassy-net = { workspace = true, features = [
     "proto-ipv4",
@@ -15,8 +19,13 @@ embassy-net = { workspace = true, features = [
     "dns",
     "tcp",
 ] }
+
+
 embassy-time.workspace = true
 embassy-sync.workspace = true
+
+embassy-futures.workspace = true
+embassy-usb.workspace = true
 
 sntpc.workspace = true
 sntpc-net-embassy.workspace = true
@@ -28,6 +37,7 @@ embedded-io-async.workspace = true
 edge-http.workspace = true
 rand_core.workspace = true
 rand_chacha.workspace = true
+zeroize.workspace = true
 
 [dev-dependencies]
 # ホストには時計のドライバがないので、テストでは MockDriver を使う

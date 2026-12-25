@@ -8,7 +8,7 @@ signer = { path = "../signer" }
 embedded-storage.workspace = true
 crc = "3.4.0"
 nostr.workspace = true
-zeroize = "1.9.1"
+zeroize.workspace = true
 
 [dev-dependencies]
 universal-time.workspace = true

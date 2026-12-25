@@ -12,6 +12,7 @@ use mock::relays::MockRelays;
 use mock::time::MockTime;
 use nostr::key::PublicKey;
 use serde_json::Value;
+use setup::ErrorCode;
 use signer::bunker::SessionLimit;
 
 use crate::boot::{boot, import_user_key};
@@ -24,6 +25,11 @@ const OTHER_URL: &str = "wss://other.example.com";
 
 /// 時刻を合わせたときの UNIX 時刻
 const T0: u64 = 1_700_000_000;
+
+const LIMIT: SetupLimit = SetupLimit {
+    wifi: true,
+    max_relays: 1,
+};
 
 type TestApp<'f> = App<&'f mut Flash, CounterRng>;
 
@@ -48,7 +54,12 @@ fn new_app<'f>(f: &'f mut Flash, urls: &[&str]) -> (TestApp<'f>, PublicKey) {
 /// 再起動して、Flash から戻したセッションのクライアントを返す
 fn saved_clients(f: &mut Flash) -> Vec<PublicKey> {
     let mut rng = CounterRng::default();
-    let b = boot(&mut Store::new(f, layout()), &mut rng, SessionLimit::DEFAULT).unwrap();
+    let b = boot(
+        &mut Store::new(f, layout()),
+        &mut rng,
+        SessionLimit::DEFAULT,
+    )
+    .unwrap();
     b.bunker
         .expect("Bunker がない")
         .sessions()
@@ -126,7 +137,15 @@ fn connect_is_answered_and_saved() {
         run.step();
         assert_eq!(relays.connections(HOST), 1);
 
-        let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+        let r = call(
+            &mut run,
+            &relays,
+            HOST,
+            &mut c,
+            "connect",
+            &[&p[0], &p[1]],
+            now(&time),
+        );
         assert_eq!(r.expect("返信がない")["result"], "ack");
         c.pubkey()
     };
@@ -149,11 +168,30 @@ fn serves_every_relay() {
     assert_eq!(relays.connections(HOST), 1);
     assert_eq!(relays.connections(OTHER_HOST), 1);
 
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 
-    let r = call(&mut run, &relays, OTHER_HOST, &mut c, "ping", &[], now(&time));
-    assert_eq!(r.expect("もう 1 本のリレーで答えていない")["result"], "pong");
+    let r = call(
+        &mut run,
+        &relays,
+        OTHER_HOST,
+        &mut c,
+        "ping",
+        &[],
+        now(&time),
+    );
+    assert_eq!(
+        r.expect("もう 1 本のリレーで答えていない")["result"],
+        "pong"
+    );
     // ping の返信は HOST には送らない
     assert_eq!(replies(&relays, HOST, &c).len(), 1);
 }
@@ -172,7 +210,15 @@ fn skips_invalid_url() {
     run.step();
     assert_eq!(relays.connections(HOST), 1);
 
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 }
 
@@ -203,11 +249,40 @@ fn waits_for_clock() {
 
     let mut c = Client::new(sk(10), transport);
     let p = connect_params(&app, &time, transport);
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 }
 
 // ---- ペアリングと切断 ----
+
+/// StartPairing に、時刻が合うまでは ClockNotReady を、合ってからは bunker URI を返すこと
+#[test]
+fn start_pairing_returns_uri_once_clock_is_set() {
+    let mut f = new_flash();
+    let time = MockTime::new();
+    let (app, transport) = new_app(&mut f, &[URL]);
+    let start = || app.handle_setup(Request::StartPairing, &time, true, LIMIT);
+
+    assert_eq!(start(), Response::Error(ErrorCode::ClockNotReady));
+
+    time.set(T0);
+    let Response::BunkerUri(uri) = start() else {
+        panic!("bunker URI が返らない");
+    };
+    let head = format!(
+        "bunker://{}?relay=wss%3A%2F%2Frelay.example.com&secret=",
+        transport.to_hex()
+    );
+    assert!(uri.starts_with(&head), "{uri}");
+}
 
 /// 取り消したペアリングの secret では connect できないこと（返信もしない）
 #[test]
@@ -218,11 +293,20 @@ fn cancelled_secret_is_rejected() {
     let (app, transport) = new_app(&mut f, &[URL]);
     let mut c = Client::new(sk(10), transport);
     let p = connect_params(&app, &time, transport);
-    app.cancel_pairing();
+    let r = app.handle_setup(Request::CancelPairing, &time, true, LIMIT);
+    assert_eq!(r, Response::Success);
 
     let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
     run.step();
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert!(r.is_none());
 
     drop(run);
@@ -230,7 +314,7 @@ fn cancelled_secret_is_rejected() {
     assert!(saved_clients(&mut f).is_empty());
 }
 
-/// revoke_all で切ったクライアントには答えず、Flash からも消えること
+/// RevokeAll で切ったクライアントには答えず、Flash からも消えること
 #[test]
 fn revoke_all_forgets_clients() {
     let mut f = new_flash();
@@ -241,15 +325,105 @@ fn revoke_all_forgets_clients() {
     let p = connect_params(&app, &time, transport);
     let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
     run.step();
-    let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
     assert_eq!(r.expect("返信がない")["result"], "ack");
 
-    app.revoke_all().unwrap();
+    let r = app.handle_setup(Request::RevokeAll, &time, true, LIMIT);
+    assert_eq!(r, Response::Success);
     assert!(call(&mut run, &relays, HOST, &mut c, "ping", &[], now(&time)).is_none());
 
     drop(run);
     drop(app);
     assert!(saved_clients(&mut f).is_empty());
+}
+
+/// FactoryReset から再起動までの間に connect されても、そのセッションは戻らないこと
+/// 動いている Bunker は消した鍵を持ち続けるので、消したあとの Flash にセッションを書く
+#[test]
+fn session_saved_after_factory_reset_is_dropped() {
+    let mut f = new_flash();
+    let relays = MockRelays::new([HOST]);
+    let time = MockTime::at(T0);
+    let (app, transport) = new_app(&mut f, &[URL]);
+    let mut c = Client::new(sk(10), transport);
+    let p = connect_params(&app, &time, transport);
+    let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
+    run.step();
+
+    let r = app.handle_setup(Request::FactoryReset, &time, true, LIMIT);
+    assert_eq!(r, Response::Success);
+    let r = call(
+        &mut run,
+        &relays,
+        HOST,
+        &mut c,
+        "connect",
+        &[&p[0], &p[1]],
+        now(&time),
+    );
+    assert_eq!(r.expect("返信がない")["result"], "ack");
+    drop(run);
+    drop(app);
+
+    let mut store = Store::new(&mut f, layout());
+    let written = store.load_sessions(&transport).unwrap();
+    assert_eq!(written.len(), 1, "消したあとにセッションが書かれていない");
+
+    // 同じ乱数からは同じ通信用の鍵ができるので、1つ進めておく
+    let mut rng = CounterRng::default();
+    let _ = signer::byte32(&mut rng);
+
+    // 再起動して、鍵を取り込み直す
+    boot(&mut store, &mut rng, SessionLimit::DEFAULT).unwrap();
+    import_user_key(&mut store, &mut rng, sk(2), vec![], SessionLimit::DEFAULT).unwrap();
+    assert!(saved_clients(&mut f).is_empty());
+}
+
+// ---- 動作の状況 ----
+
+/// ネットワーク・時刻・リレーの状況が、進むたびに Status に出ること
+/// 閉じられたリレーだけが、つなぎ直すまで connected_relays から外れる
+#[test]
+fn status_follows_progress() {
+    let mut f = new_flash();
+    let relays = MockRelays::new([HOST, OTHER_HOST]);
+    let time = MockTime::new();
+    let (app, _) = new_app(&mut f, &[URL, OTHER_URL]);
+    let running = |network_up| match app.handle_setup(Request::Status, &time, network_up, LIMIT) {
+        Response::Status { running, .. } => running.expect("動いていないことになっている"),
+        r => panic!("Status でない: {r:?}"),
+    };
+    let state = |network, clock, connected: &[&str]| Running {
+        network,
+        clock,
+        connected_relays: connected.iter().map(|u| u.to_string()).collect(),
+    };
+
+    let mut run = Stepper::new(app.run(&relays, &time, time.delay()));
+    run.step();
+    assert_eq!(running(false), state(false, false, &[]));
+    assert_eq!(running(true), state(true, false, &[]));
+
+    time.set(T0);
+    time.advance_ms(CLOCK_POLL_MS);
+    run.step();
+    assert_eq!(running(true), state(true, true, &[URL, OTHER_URL]));
+
+    relays.send_raw(HOST, &closed("error: shutting down"));
+    run.step();
+    assert_eq!(running(true), state(true, true, &[OTHER_URL]));
+
+    time.advance_ms(RETRY_MIN_MS);
+    run.step();
+    assert_eq!(running(true), state(true, true, &[URL, OTHER_URL]));
 }
 
 // ---- つなぎ直し ----
@@ -276,15 +450,31 @@ fn reconnects_after_closed() {
 
         time.advance_ms(wait - 1);
         run.step();
-        assert_eq!(relays.connections(HOST), 1, "{message}: 待ち終わる前につないだ");
+        assert_eq!(
+            relays.connections(HOST),
+            1,
+            "{message}: 待ち終わる前につないだ"
+        );
         time.advance_ms(1);
         run.step();
         assert_eq!(relays.connections(HOST), 2, "{message}: つなぎ直していない");
 
         let mut c = Client::new(sk(10), transport);
         let p = connect_params(&app, &time, transport);
-        let r = call(&mut run, &relays, HOST, &mut c, "connect", &[&p[0], &p[1]], now(&time));
-        assert_eq!(r.expect("つなぎ直したあとに答えていない")["result"], "ack", "{message}");
+        let r = call(
+            &mut run,
+            &relays,
+            HOST,
+            &mut c,
+            "connect",
+            &[&p[0], &p[1]],
+            now(&time),
+        );
+        assert_eq!(
+            r.expect("つなぎ直したあとに答えていない")["result"],
+            "ack",
+            "{message}"
+        );
     }
 }
 

@@ -1,11 +1,12 @@
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use embedded_hal_async::delay::DelayNs;
 use embedded_storage::nor_flash::NorFlash;
 use futures_util::future::join_all;
 use nostr::event::Event;
+use setup::{Request, Response, Running};
 
 use nostr::types::Timestamp;
 use rand_core::CryptoRngCore;
@@ -16,7 +17,8 @@ use relay::subscription::{self, Subscription};
 use signer::bunker::Bunker;
 use storage::{SessionRecord, Store};
 
-use crate::Clock;
+use crate::settings::SetupLimit;
+use crate::{Clock, settings};
 
 /// 時刻が合うのを待つ間隔
 const CLOCK_POLL_MS: u32 = 1_000;
@@ -51,11 +53,18 @@ impl Default for RelayLimit {
     }
 }
 
+/// つなぐリレー1本の状態
+struct RelayState {
+    url: String,
+    /// 今繋がっているか？
+    connected: Cell<bool>,
+}
+
 pub struct App<F: NorFlash, R> {
     bunker: RefCell<Bunker>,
     store: RefCell<Store<F>>,
     rng: RefCell<R>,
-    relays: Vec<String>,
+    relays: Vec<RelayState>,
     relay_limit: RelayLimit,
 }
 
@@ -71,8 +80,54 @@ impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
             bunker: RefCell::new(bunker),
             store: RefCell::new(store),
             rng: RefCell::new(rng),
-            relays,
+            relays: relays
+                .into_iter()
+                .map(|url| RelayState {
+                    url,
+                    connected: Cell::new(false),
+                })
+                .collect(),
             relay_limit,
+        }
+    }
+
+    /// 設定の要求に答える
+    pub fn handle_setup<C: Clock>(
+        &self,
+        request: Request,
+        clock: &C,
+        network_up: bool,
+        limit: SetupLimit,
+    ) -> Response {
+        match request {
+            Request::Status => settings::status(
+                &mut self.store.borrow_mut(),
+                &mut *self.rng.borrow_mut(),
+                Some(self.running(clock, network_up)),
+            )
+            .unwrap_or_else(Response::Error),
+
+            Request::StartPairing => match self.start_pairing(clock) {
+                Some(uri) => Response::BunkerUri(uri),
+                None => Response::Error(setup::ErrorCode::ClockNotReady),
+            },
+
+            Request::CancelPairing => {
+                self.cancel_pairing();
+                Response::Success
+            }
+
+            Request::RevokeAll => match self.revoke_all() {
+                Ok(()) => Response::Success,
+                Err(e) => Response::Error(settings::error_code(e)),
+            },
+
+            request => settings::handle(
+                &mut self.store.borrow_mut(),
+                &mut *self.rng.borrow_mut(),
+                limit,
+                request,
+            ),
         }
     }
 
@@ -107,7 +162,7 @@ impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
         let loops = self
             .relays
             .iter()
-            .map(|url| self.relay_loop(connector, clock, delay.clone(), url));
+            .map(|relay| self.relay_loop(connector, clock, delay.clone(), relay));
 
         join_all(loops).await;
 
@@ -115,15 +170,28 @@ impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
         core::future::pending::<()>().await;
     }
 
+    fn running<C: Clock>(&self, clock: &C, network_up: bool) -> Running {
+        Running {
+            network: network_up,
+            clock: clock.now().is_some(),
+            connected_relays: self
+                .relays
+                .iter()
+                .filter(|r| r.connected.get())
+                .map(|r| r.url.clone())
+                .collect(),
+        }
+    }
+
     /// リレー1本ぶん。切れたらつなぎ直す
     /// URL が不正なときだけ終わる
-    async fn relay_loop<I, C, D>(&self, connector: &I, clock: &C, mut delay: D, url: &str)
+    async fn relay_loop<I, C, D>(&self, connector: &I, clock: &C, mut delay: D, relay: &RelayState)
     where
         I: InternetConnector,
         C: Clock,
         D: DelayNs,
     {
-        let Some(server) = WsServer::parse(url) else {
+        let Some(server) = WsServer::parse(&relay.url) else {
             return;
         };
         let transport_pk = self.bunker.borrow().transport_pubkey();
@@ -144,7 +212,9 @@ impl<F: NorFlash, R: CryptoRngCore> App<F, R> {
             .await
             {
                 Ok(mut sub) => {
+                    relay.connected.set(true);
                     let closed = self.serve(&mut sub, clock, &mut relay_buffer).await;
+                    relay.connected.set(false);
 
                     // しばらく続いた接続なら、待ち時間を最初に戻す
                     // すぐ切られる・すぐ CLOSED が返るリレーには、だんだん間をあけてつなぎ直す
